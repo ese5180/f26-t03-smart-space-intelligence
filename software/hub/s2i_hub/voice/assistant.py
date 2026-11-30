@@ -264,7 +264,7 @@ GO_AHEAD_LAST = re.compile(r"\bgo ahead( with (it|the call|calling|the request))
 CALL_AFTER_ALL = re.compile(
                             r"\bgo ahead and (call|get|notify|tell|ring|phone) (the |a )?(nurse|nurses|staff|doctor|someone|"
                             r"somebody|help|them)\b(?!\s+(about|regarding|for)\b|\s+to\s+(?!(come|check|help|see|look|be with|stay)\b))|"
-                            r"\bmake the call\b|\bkeep (it|the call|the request)\b|"
+                            r"\bmake the call\b|\bkeep (it|the call|the request)\b|\bgo ahead with (it|the call|calling|the request)\b|"
                             r"\bcall (them|someone|somebody|anyway)\b(?!\s+(about|regarding|for)\b|\s+to\s+(?!(come|check|help|see|look|"
                             r"be with|stay)\b))|"
                             r"^\s*((yes|yeah|okay|ok)\s+)*(please\s+)?(call|make the call)(\s+(them|now|anyway|please|after all))*\s*$|"
@@ -283,13 +283,15 @@ CANCEL_NOT = re.compile(r"(\b(don't|do not|didn't|did not|never|not|no need to|n
 _NUMBER = (r"(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|forty-five|"
            r"sixty|half|a few|a couple( of)?|several|\d+)")
 _LATER = (r"later|in " + _NUMBER + r"\b|only if|if|unless|once|just in case|"
-          r"when|after(?! all)|until|till|as soon as|the moment|whenever|in case|before|tomorrow|tonight|this (evening|afternoon)|"
+          r"when|after(?! all)|until|till|as soon as|the moment|whenever|in case|before|tomorrow|tonight|"
+          r"this (evening|afternoon|morning)|"
           r"this time|next (week|month|time)|(around|by) (\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
           r"noon|midnight|tonight|then)|at (\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|night|"
           r"midnight)|soon|eventually|in a (bit|while|moment|minute|second|sec)")
 CANCEL_LATER = re.compile(r"^\s*((" + _LATER + r")\b|(\d+|[一二三四五六七八九十两几半]+)(个)?(分钟|小时|钟头)|等|过|晚点|待会|一会|明天|"
                           r"以后)", re.I)
-CANCEL_IF = re.compile(r"^\s*((" + _LATER + r")\b|(如果|要是|假如|万一|一旦|等|过|晚点|待会|一会))", re.I)
+CANCEL_IF = re.compile(r"^\s*((" + _LATER + r")\b|(如果|要是|假如|万一|一旦|等|过|晚点|待会|一会|明天|以后)|"
+                       r"(\d+|[一二三四五六七八九十两几半]+)(个)?(分钟|小时|钟头))", re.I)
 CANCEL_ZH_LATER = re.compile(r"(等|过|晚点|待会|一会|以后|之后|(?<!然)后|到了|来了)[^，。,.!?！？]{0,12}?(再)?(取消|撤回|撤销)")
 # A call after a cancel that is for another day is no call now: "go ahead and call my doctor for tomorrow" (review P3EX)
 # ...nor one for minutes from now: "go ahead and call the nurse in five minutes", "五分钟之后再叫护士" (review P3EY)
@@ -301,15 +303,36 @@ CALL_LATER = re.compile(r"\b(tomorrow|tonight|next (week|month|time)|later|in th
                         r"ten|eleven|twelve)( o'?clock| ?[ap]\.?m\.?)?\b|\bthis time\b|"
                         r"(\d+|[一二三四五六七八九十两几半]+)(个)?(分钟|小时|钟头)(之?后|以后)?|等(一)?会儿?|待会儿?|过一会儿?", re.I)
 # What is said after a cancel, clause by clause; "go ahead and" stays whole (review P3EZ)
+# Staff asked to come now in everyday words: "Please have the nurse come now.", "I really need someone to come check on
+# me.", "I need to see a nurse now." (review P3FA)
+STAFF_NOW = re.compile(r"\b(have|get|send|bring|need|want)\b[^,.;!?]{0,14}\b(nurse|nurses|staff|doctor|someone|somebody|help)\b"
+                       r"[^,.;!?]{0,14}\b(come|here|over|now|check|see)\b|\b(need|want) to see (a|the) (nurse|doctor)\b|"
+                       r"(让|请|叫)(护士|工作人员|医生|人)(现在|马上|快)?(过来|来)", re.I)
+# A call for an errand or an appointment is none: "Call the nurse about my appointment.", "Call the nurse to bring me some
+# water." (review P3FA)
+CALL_PURPOSE = re.compile(r"\b(about|regarding|concerning|for) (my|the|an?|your|her|his) (\w+ )?(appointment|visit|bill|schedule|"
+                          r"prescription|refill|meal|lunch|dinner|breakfast|meeting|class|ride|order|delivery|insurance|paperwork)\b|"
+                          r"\bto (bring|fetch|carry|fix|clean|open|close|turn|switch|cook|pick up|drop off)\b", re.I)
+# What is said after a cancel, clause by clause; "go ahead and" stays whole (review P3EZ); a condition or time before a call
+# holds it: "If I ask again, then call the nurse.", "Tomorrow, call the nurse.", "等我儿子到了再叫护士" (review P3FA)
+CALL_FIRST_IF = re.compile(r"^\s*((if|unless|once|only if|in case|whenever|when|as soon as|until|till|after(?! all)|wait until|"
+                           r"wait till|tomorrow|tonight|later|in " + _NUMBER + r"\b|at (\d+|one|two|three|four|five|six|seven|"
+                           r"eight|nine|ten|eleven|twelve|noon|midnight))\b|(如果|要是|假如|万一|等|明天|晚点|晚一点|晚些|待会|过))",
+                           re.I)
 CLAUSES_AFTER = re.compile(r"[,.;!?，。；！？]|(?<!ahead )\band\b|\bbut\b|\bthen\b|然后|但是|并且", re.I)
+ERRAND_NEXT = re.compile(r"^\s*(turn|switch|open|close|shut|draw|pull|dim|brighten|adjust)\b.{0,20}\b(lights?|lamps?|curtains?|"
+                         r"blinds?|windows?|tv|television|music|fan|heater|ac|air conditioning)\b", re.I)
 # ...nor a call on a condition: "Call the nurse if I ask for one." (review P3EZ)
-CALL_IF = re.compile(r"\b(if|unless|once|only if|in case|whenever|when|as soon as|until|till|after(?! all))\b", re.I)
+CALL_IF = re.compile(r"\b(if|unless|once|only if|in case|whenever|when|as soon as|until|till|after(?! all))\b|"
+                     r"(如果|要是|假如|万一)|等.{1,10}(到了|来了|回来|过来)(以后|之后)?(再|就)", re.I)
 # ...nor telling staff not to come: "go ahead and tell the nurse not to come" (review P3EY)
 NOT_COMING = re.compile(r"\b(not|n't|never|no need) (to )?(come|bother|worry)\b|\bto stay away\b|别来|不用来|不要来|别过来|"
-                        r"不用过来|不要过来", re.I)
+                        r"不用过来|不要过来|\beverything('s| is) (ok|okay|fine|alright|all right)\b|\b(i'?m|i am) (ok|okay|fine|"
+                        r"alright|all right)\b|\b(she|he|they) can stay\b|\bstay where (she|he|they) (is|are)\b|\ball good\b|"
+                        r"我没事|没事了", re.I)
 # Someone called for an errand the room does itself is no call for help: "Call someone to turn the lights on.", "go ahead
 # and get someone to open the curtains" (review P3EY)
-ERRAND_CALL = re.compile(r"\b(someone|somebody|nurse|nurses|staff|them|her|him)\s+(to|and)\s+(turn|switch|open|close|shut|draw|"
+ERRAND_CALL = re.compile(r"\b(someone|somebody|nurse|nurses|staff|them|her|him)\s+(to\s+come\s+and|to|and)\s+(turn|switch|open|close|shut|draw|"
                          r"pull|dim|brighten|adjust)\b.{0,20}\b(lights?|lamps?|curtains?|blinds?|windows?|tv|television|music|"
                          r"fan|heater|ac|air conditioning)\b|(叫|找|让)(人|护士|工作人员).{0,4}(开|关|拉)(一下)?(灯|窗帘|电视|空调|风扇)",
                          re.I)
@@ -1196,6 +1219,7 @@ class Assistant:
         asked_cancelled = ""   # ...of the call just cancelled, brought back with it (review P3EX)
         cancelled = None   # the sentence a cancel was just said in, which a "don't cancel" right after takes back
         for at, part in enumerate(parts):   # a sound of hesitation is left out: "嗯？叫吧。" is "叫吧" (review P3DL)
+            previous = before or ""
             quoted = before is not None and Assistant._words_of_others(before)
             before = part
             if quoted and not any(Assistant._unwell(piece) for piece in U.CLAUSE_BREAK.split(part) if piece.strip()):
@@ -1224,7 +1248,8 @@ class Assistant:
                     continue
             cancel, rest, after = Assistant._cancels(part, asked_for or asked_cancelled)
             if cancel in ("keep", "later"):
-                if cancel == "keep" and cancelled == at - 1 and last == U.FINE and had_yes:
+                if (cancelled == at - 1 and last == U.FINE
+                        and (had_yes or STAFF_WORD.search(part) or re.search(r"\b(request|call)\b", part, re.I))):
                     # "Yes please. Cancel it. Actually, don't cancel." (review P3EV); not after a no said since ("Cancel
                     # the call. No, don't call anyone. Don't cancel the appointment.": review P3EW). Its nurse with it:
                     # "叫护士吧。取消。还是别取消了。我还没准备好叫医生。" (review P3EX)
@@ -1234,20 +1259,34 @@ class Assistant:
                 if not U.clean(part).strip():
                     continue
             elif cancel == "cancel":
-                if not Assistant._calls_after(after):
+                called = Assistant._calls_after(after)
+                if not called:
                     last, cancelled = U.FINE, at   # "Yes please. Please cancel the call.": the question ended (P3EU)
                     # a call cancelled is not the one a wait is of (review P3EW)
                     asked_cancelled, asked_for = asked_for or asked_cancelled, ""
                     continue
-                if STAFF_WORD.search(after):
-                    asked_for = ""   # a new call of staff is the one a wait is of; the same call again keeps its own (P3EY)
-                part = after   # "Cancel that, call the nurse instead.", "Cancel that, actually go ahead with the call."
+                # "Cancel that, call the nurse instead.", "Cancel that, actually go ahead with the call.": a call, whatever
+                # else is said beside it (review P3FA); a new call of staff is the one a wait is of, the same call again
+                # keeps its own (review P3EY)
+                last, had_yes, cancelled = U.HELP, True, None
+                if STAFF_WORD.search(called):
+                    asked_for = " " + called
+                if Assistant._puts_off(after, asked_for):
+                    last = "wait"
+                continue
             elif last == U.FINE and cancelled is not None:
-                if Assistant._calls_after(part):
-                    if not STAFF_WORD.search(part):
-                        # "Cancel it. Actually go ahead with the call.": the same call again, with whom it was of (P3EY)
-                        last, cancelled, asked_for = U.HELP, None, asked_cancelled
-                        continue
+                called = Assistant._calls_after(part)
+                if called and not CALL_FIRST_IF.match(previous):
+                    # "Cancel it. Actually go ahead with the call.": the same call again, with whom it was of (P3EY);
+                    # "Cancel the call. Call the nurse now and don't call my daughter.": a call, its no to family aside
+                    # (review P3FA)
+                    last, cancelled, had_yes = U.HELP, None, True
+                    asked_for = (" " + called) if STAFF_WORD.search(called) else asked_cancelled
+                    if Assistant._puts_off(part, asked_for):
+                        last = "wait"
+                    continue
+                if called:
+                    continue   # "If I ask again, then call the nurse.": held by what came before it (review P3FA)
                 elif Assistant._one_answer(part).kind == U.HELP:
                     # after a cancel, only staff or the call itself asked for again bring it back: "Cancel the call. Go
                     # ahead and get me some water.", "...call my daughter instead." (reviews P3EW, P3EX)
@@ -1330,8 +1369,23 @@ class Assistant:
         # clause by clause: "please call the nurse now and tell my daughter not to come", "Call someone to turn the lights
         # on and call the nurse now." (review P3EZ)
         if GO_AHEAD_LAST.search(U.clean(after)) and not NEG_CALL.search(after or ""):
-            return True   # "Cancel that, actually go ahead with the call."
-        return any(Assistant._calls_now(clause) for clause in CLAUSES_AFTER.split(after or ""))
+            return after   # "Cancel that, actually go ahead with the call."
+        clauses = [clause for clause in CLAUSES_AFTER.split(after or "") if U.clean(clause).strip()]
+        if any(NOT_COMING.search(clause) and not re.search(FAMILY, clause, re.I) for clause in clauses):
+            return ""   # "Call the nurse and tell her not to come.": the one called is told not to come (review P3FA)
+        held = False
+        for at, clause in enumerate(clauses):
+            if CALL_FIRST_IF.match(clause) and not Assistant._calls_now(clause):
+                held = True   # "If I ask again, then call the nurse.", "Tomorrow, call the nurse." (review P3FA)
+                continue
+            following = clauses[at + 1] if at + 1 < len(clauses) else ""
+            if (Assistant._calls_now(clause) and not held
+                    and not (CALL_FIRST_IF.match(following) and not Assistant._calls_now(following))
+                    and not (ERRAND_NEXT.match(U.clean(following)) and re.search(r"\bcome\s*$", U.clean(clause)))):
+                # not "Call the nurse, only if I ask again.", "Get someone to come and turn the lights on." (P3FA)
+                return clause
+            held = False
+        return ""
 
     @staticmethod
     def _calls_now(clause):
@@ -1340,8 +1394,13 @@ class Assistant:
         bare = U.clean(clause)
         if not bare.strip() or (WAIT_OTHER.search(bare) and not STAFF_WORD.search(bare)) or CALL_LATER.search(clause):
             return False
-        if NOT_COMING.search(clause) or ERRAND_CALL.search(bare) or CALL_IF.search(bare):
+        if NOT_COMING.search(clause) or ERRAND_CALL.search(bare) or CALL_IF.search(clause):
             return False   # "go ahead and tell the nurse not to come", "...get someone to open the curtains" (review P3EY)
+        if CALL_PURPOSE.search(clause):
+            return False   # "Call the nurse about my appointment.", "...to bring me some water." (review P3FA)
+        if (STAFF_NOW.search(clause) and not NEG_CALL.search(clause)
+                and not re.search(r"\b(don't|do not|doesn't|didn't|no need|not|never)\b|n't\b", clause, re.I)):
+            return True   # "Please have the nurse come now.", "I need to see a nurse now." (review P3FA)
         return bool((Assistant._one_answer(clause).kind == U.HELP and STAFF_WORD.search(clause))
                     or (CALL_AFTER_ALL.search(bare) and not NEG_CALL.search(clause)))
 
@@ -1367,8 +1426,12 @@ class Assistant:
             if (re.match(r"\s*(to|for|about|with|from|regarding)\b(?!\s+(now|the moment|today|tonight|a bit|a while|help)\b)",
                          rest, re.I) and not STAFF_WORD.search(rest) and not re.search(r"\bhelp\b", rest, re.I)):
                 continue   # "Cancel the call for my appointment.": that call, not this one (review P3EW)
-            if re.match(r"\s*(with|from|about|regarding|concerning)\b", rest, re.I):
+            if re.match(r"\s*(with|from)\b", rest, re.I):
                 continue   # "End my call with the doctor.", "Stop my call with the doctor." (review P3EX)
+            if re.match(r"\s*(about|regarding|concerning)\b", rest, re.I) and not (
+                    STAFF_WORD.search(rest) and not re.search(r"\b(appointment|visit|schedule|bill|prescription|meeting|class)\b",
+                                                              rest, re.I)):
+                continue   # "...about my appointment with the doctor"; "regarding the nurse you were about to send" is this one
             named, asked = Assistant._kinds_named(rest), Assistant._kinds_named(asked_for)
             if re.match(r"\s*(to|for)\b", rest, re.I) and named and asked and not (named & asked) and "staff" not in named | asked:
                 continue   # "Call the nurse. Cancel the call to the doctor." (review P3EX)
