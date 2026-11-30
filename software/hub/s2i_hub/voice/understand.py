@@ -422,16 +422,22 @@ POLITE_YES = re.compile(r"^(好|好的|好吧|行|可以|嗯|嗯嗯|嗯好|ok|ok
 STOP_WORDS = re.compile(r"^(停|停下|停止|别响了|别说了|安静|闭嘴|关掉声音|stop|quiet|be quiet|shut up|enough|やめて|그만|basta)$", re.I)
 
 LIGHT_OFF = re.compile(r"关灯|把灯关|关掉灯|灯关|灯熄|熄灯|关闭(一下)?(灯带|灯光|灯|所有的?灯)|关上(灯带|灯光|灯)|把(灯带|灯光)关|"
-                       r"(灯带|灯光)(给我)?关|turn off the (light )?strip|switch off the (light )?strip|lights? off|turn (off|out) the lights?|switch off the lights?|"
+                       r"(灯带|灯光)(给我)?关|turn off the (light )?strip|switch off the (light )?strip|lights? off|"
+                       r"\b(close|shut)( off| down)? (the |all the |my )?(lights?|lamps?|light strip|strip)\b|\bkill the lights?\b|"
+                       r"\blights out\b|turn (off|out) the lights?|switch off the lights?|"
                        r"電気を消|불 꺼|apaga la luz|éteins", re.I)
 LIGHT_ON = re.compile(r"开(一下|个|下)?灯|把灯(打)?开|打开灯|灯(打)?开|亮灯|打开(一下)?(灯带|灯光)|开启(灯带|灯光|灯)|"
-                      r"把(灯带|灯光)(打)?开|(灯带|灯光)(打)?开|turn on the (light )?strip|switch on the (light )?strip|lights? on|turn on the lights?|switch on the lights?|"
+                      r"把(灯带|灯光)(打)?开|(灯带|灯光)(打)?开|turn on the (light )?strip|switch on the (light )?strip|lights? on|"
+                      r"\bopen (the |all the |my )?(lights?|lamps?|light strip)\b|turn on the lights?|switch on the lights?|"
                       r"電気をつけ|불 켜|enciende la luz|allume", re.I)
 LIGHT_WORD = re.compile(r"灯|光|light|lamp|電気|불|luz|lumière", re.I)
 MODE_WORD = re.compile(r"模式|效果|\bmode\b|\beffect\b", re.I)   # "make it" or "变成" let distress turn into a light (fifth review)
 # "别开灯", "灯不要关": that part asks nothing; the rest of the sentence still may ("别开着了，关灯吧")
 NOT_THE_LIGHT = re.compile(r"(别|不要|不用|don'?t|do not)\s*(开|打开|关|关掉|turn|switch)(着|了|灯|太亮|太暗)*"
-                           r"(\s*(it|them|the lights?)\s*(on|off))?", re.I)
+                           r"(\s*(it|them|the lights?)\s*(on|off))?|"
+                           # "Don't close the light." (11/30)
+                           r"\b(don'?t|do not)\s+(close|shut|open|kill)( off| down)?( (the |all the |my )?(lights?|lamps?|light strip))?",
+                           re.I)
 COLOURS = [
     (r"红|red|赤|빨간|rojo|rouge", (255, 0, 0)), (r"橙|橘|orange|오렌지|naranja", (255, 110, 0)),
     (r"黄|yellow|黄色|노란|amarillo|jaune", (255, 200, 0)), (r"绿|green|緑|초록|verde|vert", (0, 255, 0)),
