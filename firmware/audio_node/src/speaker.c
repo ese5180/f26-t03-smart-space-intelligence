@@ -324,8 +324,13 @@ static void recover(void)
 static int queue_block(struct player *p, bool streaming, enum outcome *out)
 {
 	void *block;
-	int err = k_mem_slab_alloc(&spk_slab, &block, K_MSEC(IO_TIMEOUT_MS));
+	int err;
 
+	/* The loop goes round once a sound or a stream has ended, not while it plays: each block out is a beat too. Without
+	 * it the siren (5 x 1.8 s) left the beat 3 s old, the watchdog went unfed and restarted the node 13 s into it,
+	 * and the gateway restarted after it (11/30: reset cause 16 at 18:40:31, 19 s after the alarm). */
+	atomic_set(&beat_ms, (atomic_val_t)k_uptime_get_32());
+	err = k_mem_slab_alloc(&spk_slab, &block, K_MSEC(IO_TIMEOUT_MS));
 	if (err) {
 		return err;
 	}
@@ -537,8 +542,9 @@ int speaker_init(void)
 	return 0;
 }
 
-/* Whether the speaker's loop is going round (SPEAKER_HUNG_MS): it does at least every 50 ms, playing or not, and a
- * block out takes at most IO_TIMEOUT_MS. With no speaker there is nothing to watch. */
+/* Whether the speaker's thread is going (SPEAKER_HUNG_MS): its loop comes round at least every 50 ms when idle, and
+ * while it plays each block out (queue_block) beats, taking at most IO_TIMEOUT_MS. With no speaker there is nothing
+ * to watch. */
 bool speaker_alive(void)
 {
 	return !atomic_get(&started) || (uint32_t)(k_uptime_get_32() - (uint32_t)atomic_get(&beat_ms)) < SPEAKER_HUNG_MS;
