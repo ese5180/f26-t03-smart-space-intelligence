@@ -646,11 +646,24 @@ class Worker:
                     self.writing_since = None
                 self.tell_hearing(written=job[4])
 
+    def level_db(self, speech):
+        """How loud a stretch of speech was, in dBFS: the mean of its louder half of 20 ms frames, so pauses do not
+        lower it. The one near the microphone is louder than talk across the room (the user, 11/30)."""
+        np = self.np
+        a = np.asarray(speech, np.float32)
+        n = len(a) // 320
+        if n < 1:
+            return -100.0
+        rms = np.sqrt(np.mean(np.square(a[:n * 320].reshape(n, 320)), axis=1))
+        top = np.sort(rms)[n // 2:]
+        level = float(np.mean(top)) if len(top) else 0.0
+        return round(20 * float(np.log10(max(level, 1e-5))), 1)
+
     def write_down(self, speech, keyword, ended, alone, stream):
         if alone:
             # Only the wake word: said so, without writing it down
             self.send("wake", {"by": "keyword", "word": keyword, "alone": True, "voice": self.voiceprint(speech),
-                               "stream": stream})
+                               "stream": stream, "level_db": self.level_db(speech)})
             return
         started = time.perf_counter()
         try:
@@ -664,11 +677,12 @@ class Worker:
             self.send("sentence", {"text": text, "lang": lang, "seconds": round(len(speech) / RATE, 2),
                                    "asr_ms": round(1000 * (time.perf_counter() - started)),
                                    "cut_short": bool(getattr(self, "cut_short", False)),
-                                   "keyword": keyword, "voice": self.voiceprint(speech), "stream": stream})
+                                   "keyword": keyword, "voice": self.voiceprint(speech), "stream": stream,
+                                   "level_db": self.level_db(speech)})
         elif keyword and ended:
             # its name, and nothing written down after it: the name alone, said at once
             self.send("wake", {"by": "keyword", "word": keyword, "alone": True, "voice": self.voiceprint(speech),
-                               "stream": stream})
+                               "stream": stream, "level_db": self.level_db(speech)})
 
     def answers_pings(self):
         """The writing thread is alive and not stuck on one sentence: otherwise no pong, and the Hub ends the worker

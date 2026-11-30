@@ -584,11 +584,15 @@ class VoiceService:
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
                 self.assistant.barge(now, stop=bool(message[1].get("stop")))
         elif kind == "wake":
+            if self._too_far(message[1], "(wake word)"):
+                return
             self.assistant.keyword(now, alone=bool(message[1].get("alone")), voice=message[1].get("voice"))
         elif kind == "hearing":
             self.assistant.hearing(bool(message[1]), now)
         elif kind == "sentence":
             info = message[1]
+            if self._too_far(info, info.get("text", "")):
+                return
             self.heard_count += 1
             # what it wrote going round in a loop, by the words: stopping at its limit alone says nothing of noise, and
             # a clear call cut short there is still a call (review 13, B-032)
@@ -890,6 +894,20 @@ class VoiceService:
         level = max(10, min(100, self.settings["volume"] + (20 if way == "up" else -20)))
         self.hub.update_settings({"voice": {"volume": level}})
 
+    def _too_far(self, info, text):
+        """Too quiet to be the one near the microphone (Settings near_db, the user 11/30): let go, and kept among the
+        levels shown. Never while it asks after someone or the alarm sounds: an answer then is heard at any level."""
+        level = info.get("level_db")
+        self.levels = (getattr(self, "levels", []) + [{"text": text[:40], "level_db": level}])[-12:]
+        near = self.settings.get("near_db", -100)
+        assistant = getattr(self, "assistant", None)
+        if level is None or near <= -100 or assistant is None or assistant.asking or assistant.alarm:
+            return False
+        if level < near:
+            self.levels[-1]["far"] = True
+            return True
+        return False
+
     async def _hear(self, stream, text, lang, now, **kwargs):
         """The assistant hears it as heard in this stream: what it does with it goes to that stream's room. One taken up
         after its stream ended all the same is a late sentence of that room's, as _heard_before says (review
@@ -1011,4 +1029,5 @@ class VoiceService:
                 "node": self.link.snapshot() if self.link else None, "gateway": self.gateway(),
                 "heard": self.heard_count, "saying": self.saying, "recent": list(self.recent), "echo": self.echo,
                 "speech_made": self.speech_made, "volume": self.settings["volume"],
+                "levels": list(getattr(self, "levels", [])), "near_db": self.settings.get("near_db", -100),
                 **self.assistant.snapshot(now)}

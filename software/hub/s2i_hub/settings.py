@@ -78,7 +78,7 @@ DEFAULTS = {
     "voice": {"enabled": True, "gpu": True, "keep_loaded": False, "tts": "0.6B", "style": "", "speaker": "serena", "port": "auto", "gateway": "auto", "wake_words": ["hi S2I", "hi S square I", "你好小i"],
               "awake_s": 12, "language": "auto", "volume": 70, "speed": 1.0, "ask_on_check": True, "max_asks": 2,
               "alarm_sound": True, "help_anytime": True, "light_control": True, "understand_with_llm": True,
-              "only_waker": True, "same_voice_min": .12, "listen_after": "always",
+              "only_waker": True, "same_voice_min": .12, "listen_after": "always", "near_db": -100.0,
               "llm_url": "http://127.0.0.1:1234/v1", "llm_model": "qwen3.5-4b", "keep_text": False},
 }
 
