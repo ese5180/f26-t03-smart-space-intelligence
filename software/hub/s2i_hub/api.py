@@ -452,6 +452,8 @@ class VoiceSettings(BaseModel):
     light_control: bool
     understand_with_llm: bool
     only_waker: bool = True
+    # "question": like Siri, it listens again after an answer only when the answer asks something (the user, 11/30)
+    listen_after: Literal["always", "question"] = "always"
     same_voice_min: float = Field(default=.12, ge=0, le=.9)
     llm_url: str = Field(pattern=r"^http://(127\.0\.0\.1|localhost)(:\d{1,5})?(/[\w./-]*)?$")
     llm_model: str = Field(min_length=1, max_length=120)

@@ -2000,9 +2000,15 @@ class Assistant:
         if not pieces:
             return
         asks_to_confirm = any(key == "confirm_help" for key, _ in pieces)
+        spoken = " ".join(own or replies.reply(key, lang)[0] for key, own in pieces).strip()
+        asks_back = spoken.endswith(("?", "？")) or asks_to_confirm
 
         def when_said():
-            if listen:
+            if listen and self.voice.get("listen_after", "always") == "question" and not asks_back:
+                # like Siri (the user, 11/30): an answer that asks nothing back ends the conversation; only its name
+                # starts the next. Talk around it is not taken as more of it
+                self.awake_until = self.keyword_ms = None
+            elif listen:
                 self._listen_again()
             if asks_to_confirm:
                 self.confirm_saying_ms = None
