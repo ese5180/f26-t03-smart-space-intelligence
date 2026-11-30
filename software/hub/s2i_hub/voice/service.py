@@ -28,7 +28,7 @@ from . import understand as U
 from .assistant import CONFIRM_MS, HEARING_MOST_MS, Assistant
 from .gateway_link import GatewayLink
 from .llamaserver import let_go
-from .link import MIC_PLAYING, RATE, find_port
+from .link import MIC_PLAYING, NodeLink, RATE, find_port
 from .worker_client import WorkerClient, missing
 
 LIGHT_STEP_MIN, LIGHT_STEP_MAX = 5, 100
@@ -295,9 +295,13 @@ class VoiceService:
     async def start(self):
         self.loop = asyncio.get_running_loop()
         if self.link is None:
-            # Through the room's gateway, always (11/21: the computer is not connected to the speaker node). A port saved
-            # in Settings before 11/23 is not used: it went round the gateway and the node's certification (B-100).
-            self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far, on_stream=self.new_stream)
+            # Through the room's gateway (11/21), or the node's own USB audio port when Settings say "usb": the user,
+            # 11/30, "把喇叭用usb串口链接，蓝牙太卡了". A COM port saved before 11/23 is not used (B-100).
+            if self.settings["port"] == "usb":
+                self.link = NodeLink("auto", on_mic=self._mic, on_far=self._far)
+            else:
+                self.link = GatewayLink(self.hub, self.gateway, on_mic=self._mic, on_far=self._far,
+                                        on_stream=self.new_stream)
         self.link.start()
         self.link.volume(self.settings["volume"])
         if self.worker is None:

@@ -254,6 +254,9 @@ class NodeLink:
                 self.serial = None
             time.sleep(1)
 
+    def listen(self, always):
+        """Over USB the node sends all the microphone while the port is open: nothing to ask of it."""
+
     def send(self, kind, payload=b""):
         with self.write_lock:
             if self.serial is None:

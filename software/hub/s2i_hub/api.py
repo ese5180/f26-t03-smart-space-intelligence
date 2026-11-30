@@ -438,7 +438,7 @@ class VoiceSettings(BaseModel):
     speaker: Literal["serena", "vivian", "uncle_fu", "dylan", "eric"] = "serena"   # the voice's Mandarin speakers
     # Through the gateway only: the computer never connects to the speaker node (11/21); a COM port here was a way round
     # the gateway and the node's certification in the product (review of 11/23, B-100). The bench uses voice/link.py.
-    port: Literal["auto", "gateway"]
+    port: Literal["auto", "gateway", "usb"]   # "usb": the node's own USB audio port (the user, 11/30)
     gateway: str = Field(min_length=1, max_length=40)
     wake_words: list[str] = Field(min_length=1, max_length=8)
     awake_s: int = Field(ge=3, le=60)
