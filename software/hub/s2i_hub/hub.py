@@ -1623,6 +1623,8 @@ class Hub:
                            **(self.replay_source.snapshot() if self.replay_source else {})},
                 "room": {key: layout for key, layout in self.rooms.current().items() if key != "zones"},
                 "room_name": self.settings["room_name"], "paused": self.settings["privacy"]["paused"],
+                # the strip's scene as saved, so an open Lights page shows what the voice assistant changed (11/30)
+                "lights_scene": self.settings["lights"]["scene"],
                 "update": self.updater.state, "software": self.workshop.live(), "guest": self.settings["guest"], "demo_timer": self.settings["demo_timer"],
                 "drill": self.drill and {**self.drill.snapshot(), "gateway": self.drill_gateway},
                 "homeassistant": self.homeassistant.status(now), "simulate": self.fake is not None,

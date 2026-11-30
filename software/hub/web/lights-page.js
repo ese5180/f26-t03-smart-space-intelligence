@@ -332,6 +332,16 @@ export class LightsPage {
 
   // The strip as the light node is told to show it, from the Hub's state.
   show(hub) {
+    // What the voice assistant changed meanwhile, shown here too (the user, 11/30); not over a change of this page's
+    // own that is still being sent
+    const live = hub?.lights_scene;
+    if (this.opened && this.scene && this.values && live && !Object.keys(this.unsent).length
+        && performance.now() - this.sendAt > SEND_EVERY_MS + 1500
+        && JSON.stringify(live) !== JSON.stringify(this.values.scene)) {
+      this.values.scene = {...live};
+      this.scene = {...live};
+      this.showControls();
+    }
     const gateway = this.source();
     const lights = gateway?.lights;
     // what it shows as the light node said; what it is asked while that is not known, said so (review 11)
