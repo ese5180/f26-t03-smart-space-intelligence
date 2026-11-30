@@ -332,6 +332,7 @@ class Act:
         self.llm_asked = []
         self.thought = thought
         self.thought_asked = []
+        self.thought_named = []
 
     def say(self, key, lang, chime=False, then=None, text=None, parts=None, quiet=False):
         self.done.append(("say", key, lang) + (("chime",) if chime else ()) + ((text,) if key == "custom" else ()))
@@ -346,8 +347,9 @@ class Act:
     def room(self, change):
         self.done.append(("room", change))
 
-    async def think(self, text, lang):
+    async def think(self, text, lang, named=True):
         self.thought_asked.append(text)
+        self.thought_named.append(named)
         return self.thought
 
     def sound(self, name, repeat=0):
@@ -3316,6 +3318,41 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(text.endswith("(Answer in English.)"), text)
         self.assertEqual(history, [("Turn on do not disturb.", "room", "Do not disturb is on.")])
 
+    def test_said_without_its_name_it_is_first_asked_whether_that_was_said_to_it(self):
+        """The user, 11/30 evening: "他自己识别我不是在跟他说话，他也可以保持沉默" (listen_after "until_bye")."""
+        s = self.service
+        s.llm_ready = True
+        s.settings["gpu"] = True
+        s.settings["understand_with_llm"] = True
+        answer = {"intent": "chat", "light": {}, "room": {}, "volume": None, "say": "I'm well."}
+        for to_it, expected, asked in ((False, "others", False), (True, "chat", True), (None, None, False)):
+            with mock.patch("s2i_hub.voice.service.brain.to_you", new=mock.AsyncMock(return_value=to_it)) as to_you, \
+                    mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=answer)) as think:
+                got = asyncio.run(s.think("How are you?", "en", named=False))
+            self.assertEqual(got and got["intent"], expected, to_it)
+            self.assertEqual(think.called, asked, to_it)
+            self.assertEqual(to_you.call_args.args[0], "How are you?")
+        with mock.patch("s2i_hub.voice.service.brain.to_you", new=mock.AsyncMock(return_value=False)) as to_you, \
+                mock.patch("s2i_hub.voice.service.brain.think", new=mock.AsyncMock(return_value=answer)):
+            self.assertEqual(asyncio.run(s.think("How are you?", "en"))["intent"], "chat")
+        self.assertFalse(to_you.called)   # with its name, or in the other ways of listening, never asked
+
+    def test_whether_it_was_said_to_it_is_read_from_the_model(self):
+        import httpx
+        from s2i_hub.voice import brain
+        replies = iter([{"to_assistant": True}, {"to_assistant": False}, {"to_assistant": "yes"}, "x"])
+
+        async def ask():
+            def handler(request):
+                body = json.loads(request.content)
+                self.assertIn("Now, without its name: Now red", body["messages"][-1]["content"])
+                self.assertIn("They said: Make it blue / It answered: Done.", body["messages"][-1]["content"])
+                return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(replies))}}]})
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return [await brain.to_you("Now red", "http://llm/v1", "m", client=client,
+                                           history=[("Make it blue", "light", "Done.")]) for _ in range(4)]
+        self.assertEqual(asyncio.run(ask()), [True, False, None, None])
+
     # Performance or energy saving (the user, 11/25): warmed before it is timed, 8 s for a sentence
 
     def _backend(self, s):
@@ -4485,6 +4522,113 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.hub.settings["voice"]["wake_words"], ["hi S2I", "小管家"])
             self.assertEqual(client.put("/api/settings", json={"voice": {"port": "COM8 && x"}}).status_code, 422)
             self.assertEqual(client.put("/api/settings", json={"voice": {"llm_url": "http://example.com/v1"}}).status_code, 422)
+
+    def test_listening_until_sent_away_can_be_set(self):
+        with TestClient(create_app(self.hub)) as client:
+            put = client.put("/api/settings", json={"voice": {"listen_after": "until_bye", "stay_s": 90}})
+            self.assertEqual(put.status_code, 200)
+            self.assertEqual((self.hub.settings["voice"]["listen_after"], self.hub.settings["voice"]["stay_s"]),
+                             ("until_bye", 90))
+            self.assertEqual(client.put("/api/settings", json={"voice": {"stay_s": 5}}).status_code, 422)
+            self.assertEqual(client.put("/api/settings", json={"voice": {"listen_after": "forever"}}).status_code, 422)
+
+
+def thought(intent, say="", **fields):
+    return {"intent": intent, "light": {}, "room": {}, "volume": None, "say": say, **fields}
+
+
+class UntilByeTests(unittest.TestCase):
+    """The user, 11/30 evening: "不要每次都要呼叫，我呼叫完会让他退下，或者他自己识别我不是在跟他说话，他也可以保持沉默".
+    listen_after "until_bye": called once, it listens until sent away or nothing is said to it for stay_s; what was not
+    said to it gets no answer."""
+
+    def assistant(self, answer=None, **voice):
+        act = Act(thought=answer)
+        return Assistant(settings(listen_after="until_bye", awake_s=8, stay_s=60, **voice), act), act
+
+    def test_called_once_it_listens_on_until_sent_away(self):
+        a, act = self.assistant()
+        hear(a, "Hi S2I, turn off the lights", 0, lang="en")
+        a.tick(30_000)
+        self.assertEqual(a.state(30_000), "awake")
+        hear(a, "Turn on the lights", 30_000, lang="en")
+        self.assertEqual(act.done[-2:], [("lights", {"on": True}), ("say", "ok", "en")])
+        a.tick(80_000)
+        self.assertEqual(a.state(80_000), "awake")   # stay_s from the last thing said to it
+        hear(a, "Thank you, that is all", 80_000, lang="en")
+        self.assertEqual(act.done[-1], ("say", "bye", "en"))
+        a.tick(81_000)
+        self.assertEqual(a.state(81_000), "idle")
+        before = len(act.done)
+        hear(a, "Turn off the lights", 82_000, lang="en")
+        self.assertEqual(len(act.done), before)   # sent away: only its name starts the next
+
+    def test_sent_away_in_chinese(self):
+        a, act = self.assistant()
+        hear(a, "你好小i，开灯", 0)
+        hear(a, "好了你退下吧", 20_000)
+        self.assertEqual(act.done[-1], ("say", "bye", "zh"))
+        self.assertEqual(a.state(21_000), "idle")
+
+    def test_what_was_not_said_to_it_gets_nothing_and_the_conversation_stays(self):
+        a, act = self.assistant(thought("others"))
+        hear(a, "Hi S2I", 0, lang="en")
+        before = len(act.done)
+        hear(a, "We built this over the semester", 5000, lang="en")
+        self.assertEqual(act.done[before:], [])
+        self.assertEqual(act.thought_named, [False])   # the model was told it came without the name
+        a.tick(30_000)
+        self.assertEqual(a.state(30_000), "awake")
+        a.tick(61_000)
+        self.assertEqual(a.state(61_000), "idle")   # talk to someone else does not keep it listening
+
+    def test_what_it_cannot_make_out_without_its_name_gets_nothing(self):
+        a, act = self.assistant(None)   # the model gives no answer
+        hear(a, "Hi S2I", 0, lang="en")
+        before = len(act.done)
+        hear(a, "We built this over the semester", 5000, lang="en")
+        self.assertEqual(act.done[before:], [])
+        # with its name it still says it did not catch that
+        hear(a, "Hi S2I, we built this over the semester", 9000, lang="en")
+        self.assertEqual(act.done[-1], ("say", "not_understood", "en"))
+
+    def test_something_said_to_it_is_answered_without_its_name(self):
+        a, act = self.assistant(thought("chat", "I'm well, thank you."))
+        hear(a, "Hi S2I", 0, lang="en")
+        hear(a, "How are you today?", 20_000, lang="en")
+        self.assertEqual(act.done[-1], ("say", "custom", "en", "I'm well, thank you."))
+
+    def test_the_model_hears_a_goodbye_the_rules_do_not_know(self):
+        a, act = self.assistant(thought("bye"))
+        hear(a, "Hi S2I", 0, lang="en")
+        hear(a, "Alright, I am off then", 20_000, lang="en")
+        self.assertEqual(act.done[-1], ("say", "bye", "en"))
+        self.assertEqual(a.state(21_000), "idle")
+
+    def test_a_call_for_help_still_counts_without_its_name(self):
+        a, act = self.assistant(thought("others"))
+        hear(a, "Hi S2I", 0, lang="en")
+        hear(a, "Help, I fell", 20_000, lang="en")
+        self.assertIn(("spoken", "help"), act.done)
+
+    def test_begun_with_the_button_it_listens_to_the_first_voice_only(self):
+        a, act = self.assistant()
+        a.wake(0)
+        heard(a, "把灯调成蓝色", 2000, ME)
+        self.assertEqual(heard(a, "把灯关了", 4000, SOMEONE).kind, U.OTHER_VOICE)
+        heard(a, "把灯关了", 6000, ME_AGAIN)
+        self.assertEqual(act.done[-2:], [("lights", {"on": False}), ("say", "ok", "zh")])
+
+    def test_the_other_ways_are_as_before(self):
+        for listen_after in ("always", "question"):
+            act = Act(thought=None)
+            a = Assistant(settings(listen_after=listen_after, awake_s=8), act)
+            hear(a, "Hi S2I", 0, lang="en")
+            hear(a, "We built this over the semester", 3000, lang="en")
+            self.assertEqual(act.done[-1], ("say", "not_understood", "en"), listen_after)
+            self.assertEqual(act.thought_named, [True], listen_after)
+            a.tick(40_000)
+            self.assertEqual(a.state(40_000), "idle", listen_after)
 
 
 if __name__ == "__main__":

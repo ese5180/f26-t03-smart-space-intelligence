@@ -453,7 +453,10 @@ class VoiceSettings(BaseModel):
     understand_with_llm: bool
     only_waker: bool = True
     # "question": like Siri, it listens again after an answer only when the answer asks something (the user, 11/30)
-    listen_after: Literal["always", "question"] = "always"
+    # "until_bye": once called it listens until sent away, or nothing is said to it for stay_s, and says nothing to
+    # what was not said to it (the user, 11/30 evening)
+    listen_after: Literal["always", "question", "until_bye"] = "always"
+    stay_s: int = Field(default=120, ge=20, le=600)
     # only speech at least this loud (dBFS) is heard, the one near the microphone; -100 hears all (the user, 11/30)
     near_db: float = Field(default=-100, ge=-100, le=0)
     same_voice_min: float = Field(default=.12, ge=0, le=.9)

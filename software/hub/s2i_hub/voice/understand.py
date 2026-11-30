@@ -36,8 +36,11 @@ DISMISS_WORDS = re.compile(
     r"((好了|好的|好|行了|行|可以了|ok|okay|嗯|那|谢谢你?|thanks|thank you)\s*)*(你\s*)?(可以\s*)?(先\s*)?"
     r"(退下|退一下|退下去|推下|退出|退出对话|下去|走|走开|回去|休息|去休息|睡吧|去睡|再见|拜拜|没(有)?(别的|其他|什么)(事|事情)?了|(就|先)这样|不用了|"
     r"bye|bye bye|goodbye|good bye|that'?s all|that'?ll be all|never ?mind|dismissed|go away|go to sleep|you can go|see you|"
-    r"that'?s it|さようなら|もういいよ|下がって|잘 가|됐어|그만 가|adiós|eso es todo|au revoir|c'?est tout|tschüss|das wär'?s)"
-    r"\s*(吧|了|啦|呀|吧你|一下|了吧|一下吧)?\s*((谢谢|谢谢你|thanks|thank you|bye)\s*)*$", re.I)
+    r"that'?s it|さようなら|もういいよ|下がって|잘 가|됐어|그만 가|adiós|eso es todo|au revoir|c'?est tout|tschüss|das wär'?s|"
+    # more ways to send it away, now that it listens until sent away (listen_after "until_bye", the user 11/30)
+    r"that will be all|that is (all|it)|that'?s everything|nothing else|you may go|you can (leave|rest)|stop listening|"
+    r"(you'?re )?dismissed|dismiss)"
+    r"(\s*now)?\s*(吧|了|啦|呀|吧你|一下|了吧|一下吧)?\s*((谢谢|谢谢你|thanks|thank you|bye)\s*)*$", re.I)
 SENTENCE_END = re.compile(r"[。？！?!；;\n]+")
 # "What can you do?" is a question about the assistant, never a call: the model read "What can you do for me?" as one
 ABILITY_WORDS = re.compile(r"你(都)?(能|会|可以)(帮我)?(做|干)(些)?(什么|啥)|你有(什么|哪些)(功能|本事)|你能帮(我|上)(什么|啥)|"

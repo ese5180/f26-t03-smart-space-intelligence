@@ -861,7 +861,7 @@ class Assistant:
             self.keyword_ms = None
             self.wake(now, voice=voice)
             return
-        self.awake_until = now + self.voice["awake_s"] * 1000
+        self.awake_until = self._awake_from(now)
         self.keyword_ms = now
         self.voices = []   # a new conversation: whoever says what follows is the one it listens to
         self.act.warm()   # a reply in its own words will need the voice soon
@@ -892,7 +892,7 @@ class Assistant:
             self._remind(now)
             return
         self.voices = [voice] if voice else []
-        self.awake_until = now + self.voice["awake_s"] * 1000
+        self.awake_until = self._awake_from(now)
         self.act.warm()
         self._reply("awake", self._lang(lang))
 
@@ -917,7 +917,22 @@ class Assistant:
 
     def _listen_again(self):
         if self.awake_until is not None:
-            self.awake_until = max(self.awake_until, self._clock + self.voice["awake_s"] * 1000)
+            # until sent away: stay_s since the last thing said to it (the user, 11/30 evening)
+            stay = self.voice.get("stay_s", 120) if self._until_bye() else self.voice["awake_s"]
+            self.awake_until = max(self.awake_until, self._clock + stay * 1000)
+
+    def _until_bye(self):
+        """Settings listen_after "until_bye" (the user, 11/30 evening: "不要每次都要呼叫，我呼叫完会让他退下，或者他自己识别我不
+        是在跟他说话，他也可以保持沉默"): once called it listens until sent away, and what was not said to it gets no answer."""
+        return self.voice.get("listen_after", "always") == "until_bye"
+
+    def _awake_from(self, now):
+        """Listening for awake_s from now; until sent away, never less than the conversation already had left, so talk
+        to someone else in it does not end it sooner."""
+        until = now + self.voice["awake_s"] * 1000
+        if self._until_bye() and self.awake_until is not None:
+            until = max(until, self.awake_until)
+        return until
 
     # What it hears
 
@@ -1042,8 +1057,12 @@ class Assistant:
                 return U.Meaning(U.HELP)
         if voice and not woke and self.voices:
             self.voices = (self.voices + [voice])[-VOICES_KEPT:]
+        elif voice and not woke and self._until_bye() and self.voice.get("only_waker", True):
+            # Begun with no voice known (the Wake button, its name said over its own voice): until sent away, the first
+            # voice heard in it is the one it listens to, not the whole room (the user, 11/30 evening)
+            self.voices = [voice]
         # A conversation: each sentence of what was said in turn, answered together
-        self.awake_until = now + self.voice["awake_s"] * 1000
+        self.awake_until = self._awake_from(now)
         pieces, first, dismissed, asked_back, put_off = [], None, False, False, False
         parts = U.clauses(said)
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
@@ -1916,20 +1935,23 @@ class Assistant:
         whether nothing after it should be done."""
         meaning = U.by_rules(clause)
         thought = None
+        # Until sent away, what follows its name without it may be said to someone else: the model is told so, and
+        # nothing is said to what was not for it, nor "let me think" first (the user, 11/30 evening)
+        unnamed = not woke and self._until_bye()
         if meaning.kind in (U.UNCLEAR, U.NONE):
-            job = asyncio.ensure_future(self.act.think(clause, lang))
+            job = asyncio.ensure_future(self.act.think(clause, lang, named=False) if unnamed else self.act.think(clause, lang))
             # After its name it says "let me think" soon; in what follows, which may be said to someone else, it waits
             # longer first, or a slow model has it say "let me think" and then nothing (11/20)
             done, _ = await asyncio.wait({job}, timeout=THINK_FILLER_S * (1 if woke else 2))
             quiet = ((epoch is not None and self.interrupts != epoch) or (goodbyes is not None and self.goodbyes != goodbyes)
                      or self.asking or self.alarm or bool(self.concerns))
-            if not done and self.thinking is None and not quiet:
+            if not done and self.thinking is None and not quiet and not unnamed:
                 self.thinking = said = asyncio.Event()
                 self.act.say("thinking", reply_lang, then=said.set)
             thought = await job
             if thought is not None:
                 kind = {"light": U.LIGHT, "help": U.HELP, "stop": U.STOP, "room": "room", "volume": "volume",
-                        "chat": "chat", "others": U.OTHERS}.get(thought["intent"], U.UNCLEAR)
+                        "chat": "chat", "others": U.OTHERS, "bye": U.DISMISS}.get(thought["intent"], U.UNCLEAR)
                 meaning = U.Meaning(kind, thought["light"] if kind == U.LIGHT else {}, source="brain",
                                     volume=thought.get("volume"))
         if meaning.kind == U.HELP and meaning.source == "rules" and not U.explicit_help(clause):
@@ -1981,6 +2003,8 @@ class Assistant:
             piece = ("ok", None)
         elif own:
             piece = ("custom", own)
+        elif unnamed:
+            piece = None   # not understood, and maybe not said to it: nothing, rather than "I didn't catch that"
         else:
             piece = ("not_understood", None)
         return meaning, piece, False
@@ -2045,7 +2069,7 @@ class Assistant:
         self.act.stop()
         self.keyword_ms = None
         self.voices = []   # nobody's voice is known: this conversation is not filtered by voice
-        self.awake_until = now + self.voice["awake_s"] * 1000
+        self.awake_until = self._awake_from(now)
 
     def _answer(self, meaning, lang, now):
         if self.question_ms is not None and meaning.kind != U.HELP:

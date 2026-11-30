@@ -21,7 +21,8 @@ NULLABLE_BOOL = {"type": ["boolean", "null"]}
 SCHEMA = {
     "type": "object",
     "properties": {
-        "intent": {"type": "string", "enum": ["light", "room", "volume", "help", "stop", "chat", "others", "unclear"]},
+        "intent": {"type": "string",
+                   "enum": ["light", "room", "volume", "help", "stop", "bye", "chat", "others", "unclear"]},
         "light_on": NULLABLE_BOOL,
         "color": {"type": ["string", "null"], "enum": list(COLOURS) + [None]},
         "brightness": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
@@ -49,6 +50,8 @@ What you can do:
   nurse, a doctor, family) to come. You will ask them before staff are told. A question about what you can do, or
   "help me with" something you can do, is not help: answer it or do it.
 - "stop": they want you to stop talking or stop a sound.
+- "bye": they are done with you and send you away: goodbye, that's all, you can go, go to sleep, 退下. Thanks alone is
+  not "bye".
 - What you can do, when asked: turn the light strip on or off, change its colour, brightness or effect, turn on do
   not disturb, ask housekeeping to clean, make your voice louder or quieter, say what the radar sees of the person
   (their posture, for how long, where they are, what happened lately), tell the time and date, and chat. And if they
@@ -74,12 +77,61 @@ Spanish, French or German, use English. Dates and times the way people say them 
 星期五, 晚上八点半).
 
 What you say and what you do must match: say you changed something only if this same answer changes it, and only
-what you filled in. With "chat", "others", "unclear", "help" or "stop", every light, room and volume field is null. When they hint
+what you filled in. With "chat", "others", "unclear", "help", "stop" or "bye", every light, room and volume field is null. When they hint
 at something you can do (sleepy, cold, the room too bright), just do the sensible thing and say so; do not ask them a
 question back. A question about how the room is ("is the light on?") changes nothing: answer it from the facts.
 
 Facts about the room right now, from the Hub:
 {facts}"""
+
+
+# Said after its name without it, while the conversation stays open until they send it away (listen_after "until_bye",
+# the user 11/30 evening: "他自己识别我不是在跟他说话，他也可以保持沉默"): was it said to it at all? A question of its own:
+# told inside PROMPT, the model took 10 of 11 requests for talk to someone else; asked this alone, it was wrong on 2 of
+# 79 sentences (demo-day talk, English and Chinese, 0.2 s each), and a request the rules know never comes here.
+TO_YOU_TIMEOUT_S = 3.0
+TO_YOU_SCHEMA = {"type": "object", "properties": {"to_assistant": {"type": "boolean"}}, "required": ["to_assistant"]}
+TO_YOU_PROMPT = """A voice assistant in a room was called by name and is talking with someone. People nearby also talk
+with each other. You decide whether the sentence they said next, without the assistant's name, was said to the assistant.
+
+The assistant can change the light strip (on, off, colour, brightness, effects), turn on do not disturb, ask housekeeping
+to clean, make its voice louder or quieter, tell the time and date, say what its radar sees of the people in the room,
+tell jokes and chat.
+
+To the assistant (true): asking it to do something it can do, asking it a question it could answer (about the room, the
+time, itself, or what its radar sees: "can you see me?", "what am I doing?", "我在哪儿？"), answering or thanking it,
+greeting it or making small talk with it, in any language. A short request with no name is to the assistant: "Make it
+blue", "Now red", "Tell me a joke", "现在几点了？", "灯再亮一点", "你会什么？", "房间里现在几个人？". Pain, a fall,
+feeling unwell or needing help is always true, whoever it is said to.
+
+Not to the assistant (false): explaining or showing something to another person, talking about the assistant, the
+project or the devices in the third person, asking another person something ("do you want to try it?", "any
+questions?", "你要试试吗？"), thanking or welcoming a visitor, or talking to themselves ("where are my keys?").
+
+Answer JSON only."""
+
+
+async def to_you(text, url, model, client=None, history=(), timeout=TO_YOU_TIMEOUT_S):
+    """True if a sentence said after its name, without it, was said to it; False if to someone else; None if the model
+    could not say. history as for think."""
+    before = "\n".join(f"They said: {said} / It answered: {back}" for said, _, back in history) or "They called it by name."
+    body = {"model": model, "temperature": 0, "max_tokens": 20, "reasoning_effort": "none",
+            "messages": [{"role": "system", "content": TO_YOU_PROMPT},
+                         {"role": "user", "content": f"Just before: {before}\nNow, without its name: {text}"}],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "to_you", "schema": TO_YOU_SCHEMA}}}
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=timeout)
+    try:
+        reply = await client.post(url.rstrip("/") + "/chat/completions", json=body)
+        reply.raise_for_status()
+        answer = json.loads(reply.json()["choices"][0]["message"]["content"])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return None
+    finally:
+        if own:
+            await client.aclose()
+    said_to_it = answer.get("to_assistant") if isinstance(answer, dict) else None
+    return said_to_it if isinstance(said_to_it, bool) else None
 
 
 def _example(intent, say, **fields):

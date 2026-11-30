@@ -104,8 +104,8 @@ class Retired:
     async def llm(self, text, asking):
         return await self.service.llm(text, asking)
 
-    async def think(self, text, lang):
-        return await self.service.think(text, lang)
+    async def think(self, text, lang, named=True):
+        return await self.service.think(text, lang, named)
 
     def heard_back(self, text):
         return self.service.heard_back(text)
@@ -835,7 +835,10 @@ class VoiceService:
         if change:
             self.hub.update_settings({"guest": change})
 
-    async def think(self, text, lang):
+    async def think(self, text, lang, named=True):
+        """named False: said after its name without it, in a conversation open until they send it away: first asked
+        whether it was said to it at all (brain.to_you). Not to it: "others", and nothing is said back; no answer to
+        that: None, and nothing is said either."""
         if not self.settings["understand_with_llm"] or self.mode != "full":
             return None
         now = wall_ms()
@@ -846,6 +849,19 @@ class VoiceService:
         prompt_text = f"{text}\n(Answer in {LANGUAGE_NAMES[answer_in]}.)" if answer_in in LANGUAGE_NAMES else text
         if not await self._model_for_sentence():
             return None   # not warmed in time: no answer of its own, as with no model
+        if not named:
+            within = self._ask_within(brain.TO_YOU_TIMEOUT_S)
+            if within is None:
+                return None
+            try:
+                to_it = await asyncio.wait_for(brain.to_you(text, self._llm_url(), self._model_name(),
+                                                            history=self.conversation(), timeout=within), within)
+            except asyncio.TimeoutError:
+                to_it = None
+            if to_it is False:
+                return {"intent": "others", "light": {}, "room": {}, "volume": None, "say": ""}
+            if to_it is None:
+                return None
         within = self._ask_within(brain.TIMEOUT_S)
         if within is None:
             return None   # the sentence's time is up
