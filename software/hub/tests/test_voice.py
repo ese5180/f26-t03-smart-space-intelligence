@@ -457,13 +457,21 @@ class NotFineTests(unittest.TestCase):
         """The user, 11/30 19:32, during the alarm: "Hey, I'm fine." and "我 fine now." were no answer; only the third
         try ended it. A filler is no more than "oh" was, and "我 fine" is "I'm fine" written half in Chinese."""
         for said in ("Hey, I'm fine.", "我 fine now.", "Um, I'm okay.", "嘿，我没事。", "喂，我没事了", "Well, I'm fine.",
-                     "Uh, I'm good now", "我 okay"):
+                     "Uh, I'm good now", "我 okay", "Hey hey, I'm fine", "Hmm, I'm fine, thanks"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
         for said in ("Hey, I'm not fine.", "Hey, I'm fine but my leg hurts", "Um, I can't get up", "嘿，我起不来",
-                     "我 fine, but my chest hurts", "Hey, I'm fine, just a bit dizzy", "Ah, my back hurts"):
+                     "我 fine, but my chest hurts", "Hey, I'm fine, just a bit dizzy", "Ah, my back hurts",
+                     "I'm fine, but I can't breathe.", "我没事，我胸口疼。"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
-        for said in ("我 not fine", "我 fine 吗？", "Hey, she is fine"):
-            self.assertEqual(U.by_rules(said, asking=True).kind, U.UNCLEAR, said)
+        for said in ("我 not fine", "我 fine 吗？", "Hey, she is fine", "I'm fine, uh, no.", "我没事，我咳得厉害"):
+            self.assertNotEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        # The user (P3FD reply): "我没事，我还咳这种都没关系，只要说我没事就可以": a cough or a filler beside it is fine; a
+        # symptom beside it is still a call
+        for said in ("我没事，我还咳。", "我 fine，我还咳。", "I'm fine um", "I'm fine, well", "Hey, I'm fine um", "咳，我没事"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("我没事，有点喘", "我没事，头有点晕", "I'm fine, a bit dizzy", "I'm okay, I hit my head", "我没事，腿有点疼",
+                     "我没事，就是站不起来"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
 
     def test_saying_again_that_they_are_fine_is_fine(self):
         """11/27: "我说：“我没事。”" was no answer, and the question went on."""
@@ -952,6 +960,18 @@ class AssistantTests(unittest.TestCase):
         hear(a, "我没事", 3000)
         self.assertEqual(act.done[1:], [("spoken", "fine"), ("say", "fine", "zh")])
         self.assertEqual(a.state(3000), "idle")
+
+    def test_saying_fine_ends_the_question_and_the_alarm_and_a_symptom_beside_it_does_not(self):
+        """Through the assistant, while it asks and during the alarm, as the Hub has them (11/30 19:32; the user in the
+        P3FD reply: "只要说我没事就可以", a cough beside it included)."""
+        for said, lang, ends in (("Hey, I'm fine.", "en", True), ("我 fine now.", "zh", True), ("嘿，我没事。", "zh", True),
+                                 ("我没事，我还咳。", "zh", True), ("I'm fine um", "en", True),
+                                 ("我没事，有点喘", "zh", False), ("I'm okay, I hit my head", "en", False)):
+            for kind, detail in (("care.check", CHECK), ("care.alert", FLOOR)):
+                a, act = self.assistant(Act(notes={"fine": [("care.cleared", {"reason": "said_fine"})]}))
+                a.care(kind, detail, 0)
+                hear(a, said, 3000, lang)
+                self.assertEqual(("spoken", "fine") in act.done, ends, (said, kind))
 
     def test_a_clear_answer_with_a_question_about_themselves_after_it_is_the_answer(self):
         """11/29 ("有些简单问题也听不懂"): asked how they are, "No need to call anyone. I'm okay?" was asked again; the
@@ -3330,6 +3350,18 @@ class ServiceTests(unittest.TestCase):
         self.assertTrue(text.endswith("(Answer in English.)"), text)
         self.assertEqual(history, [("Turn on do not disturb.", "room", "Do not disturb is on.")])
 
+    def test_a_call_for_help_is_heard_at_any_level(self):
+        """P3FD: with near_db set, "I fell and can't get up" said low, nothing asked, was let go before the rules read
+        it. Someone on the floor is far from the microphone."""
+        s = self.service
+        s.settings["near_db"] = -40
+        for text in ("I fell and can't get up", "救命", "Help me", "我摔倒了", "Call the nurse"):
+            self.assertFalse(s._too_far({"level_db": -65}, text), text)
+        self.assertTrue(s._too_far({"level_db": -65}, "Nice weather today"))
+        self.assertFalse(s._too_far({"level_db": -30}, "Nice weather today"))
+        s.assistant.confirm_pending = True   # "shall I call the staff?" being asked: its answer at any level
+        self.assertFalse(s._too_far({"level_db": -65}, "Yes"))
+
     def test_said_without_its_name_it_is_first_asked_whether_that_was_said_to_it(self):
         """The user, 11/30 evening: "他自己识别我不是在跟他说话，他也可以保持沉默" (listen_after "until_bye")."""
         s = self.service
@@ -4593,6 +4625,22 @@ class UntilByeTests(unittest.TestCase):
         self.assertEqual(a.state(30_000), "awake")
         a.tick(61_000)
         self.assertEqual(a.state(61_000), "idle")   # talk to someone else does not keep it listening
+
+    def test_talk_to_someone_else_near_the_end_does_not_keep_it_listening(self):
+        """P3FD: renewed before the model said it was not said to it, it listened awake_s longer each time."""
+        a, act = self.assistant(thought("others"))
+        hear(a, "Hi S2I", 0, lang="en")   # listens until 60 s
+        hear(a, "We built this over the semester", 59_000, lang="en")
+        a.tick(61_000)
+        self.assertEqual(a.state(61_000), "idle")
+
+    def test_said_to_it_near_the_end_it_is_answered_and_listens_on(self):
+        a, act = self.assistant(thought("chat", "I'm well, thank you."))
+        hear(a, "Hi S2I", 0, lang="en")
+        hear(a, "How are you today?", 59_000, lang="en")
+        self.assertEqual(act.done[-1], ("say", "custom", "en", "I'm well, thank you."))
+        a.tick(100_000)
+        self.assertEqual(a.state(100_000), "awake")
 
     def test_what_it_cannot_make_out_without_its_name_gets_nothing(self):
         a, act = self.assistant(None)   # the model gives no answer

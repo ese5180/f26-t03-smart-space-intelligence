@@ -912,12 +912,18 @@ class VoiceService:
 
     def _too_far(self, info, text):
         """Too quiet to be the one near the microphone (Settings near_db, the user 11/30): let go, and kept among the
-        levels shown. Never while it asks after someone or the alarm sounds: an answer then is heard at any level."""
+        levels shown. Never while it asks after someone or the alarm sounds: an answer then is heard at any level. Nor
+        a call for help, or the answer to "shall I call the staff?": someone on the floor is far from the microphone
+        and may speak low (P3FD: "I fell and can't get up" was let go)."""
         level = info.get("level_db")
         self.levels = (getattr(self, "levels", []) + [{"text": text[:40], "level_db": level}])[-12:]
         near = self.settings.get("near_db", -100)
         assistant = getattr(self, "assistant", None)
         if level is None or near <= -100 or assistant is None or assistant.asking or assistant.alarm:
+            return False
+        if assistant.confirm_pending or assistant.confirming_ms is not None:
+            return False
+        if text and (U.call_level(text) or U.by_rules(text).kind == U.HELP):
             return False
         if level < near:
             self.levels[-1]["far"] = True

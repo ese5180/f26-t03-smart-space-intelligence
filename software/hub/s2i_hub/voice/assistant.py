@@ -1061,8 +1061,11 @@ class Assistant:
             # Begun with no voice known (the Wake button, its name said over its own voice): until sent away, the first
             # voice heard in it is the one it listens to, not the whole room (the user, 11/30 evening)
             self.voices = [voice]
-        # A conversation: each sentence of what was said in turn, answered together
-        self.awake_until = self._awake_from(now)
+        # A conversation: each sentence of what was said in turn, answered together. Until sent away, one without its
+        # name is not yet known to be said to it and keeps the time it has; an answer listens again after it (P3FD:
+        # talk to someone else near the end kept it listening awake_s longer each time)
+        if woke or not self._until_bye():
+            self.awake_until = self._awake_from(now)
         pieces, first, dismissed, asked_back, put_off = [], None, False, False, False
         parts = U.clauses(said)
         as_said = U.clauses(said, as_said=True)   # with the marks that end each: "No?" is no answer (review P3DJ)
