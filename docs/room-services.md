@@ -2,7 +2,7 @@
 
 [Back to the project](../README.md)
 
-S²I uses one room map and a local context engine. A service subscribes to the observations it needs and sends a command to a room device. These are product ideas and test plans, not completed hotel installations.
+The system uses one room map and a local context engine. A service subscribes to the observations it needs and sends a command to a room device. These are product ideas and test plans, not completed hotel installations.
 
 ## Lighting ahead of the guest
 

@@ -1,6 +1,6 @@
-# S²I computer monitor
+# FallSentry computer monitor
 
-**Retired.** This monitor speaks the gateway protocol from before 0.3.16. With a gateway running newer software its TCP link drops every second and the radar node's status is drawn as a person. Use S²I Hub (`software/hub`) instead. `receiver.py` now stops at once unless started with `--old-gateway`, for a gateway that still runs software from before 0.3.16.
+**Retired.** This monitor speaks the gateway protocol from before 0.3.16. With a gateway running newer software its TCP link drops every second and the radar node's status is drawn as a person. Use FallSentry Hub (`software/hub`) instead. `receiver.py` now stops at once unless started with `--old-gateway`, for a gateway that still runs software from before 0.3.16.
 
 Python 3.10 or newer; no external packages required.
 

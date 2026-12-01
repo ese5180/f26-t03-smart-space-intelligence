@@ -1,19 +1,21 @@
-# S²I — Smart Space Intelligence
+# FallSentry
+
+*S2I (Smart Space Intelligence) is our internal code name. The code, the repository, the device names (`S2I-Radar`, `S2I-Light`, `S2I-Audio`, `S2I-Gateway`) and the voice wake word "hi S2I" still use it.*
 
 ## Fall Alerts Without Cameras
 
 **PRIVATE · INTELLIGENT · ADAPTIVE**
 
-When someone falls alone, every minute on the floor matters. S²I looks for falls with radar instead of a camera, so it can watch the bedroom and the bathroom too.
+When someone falls alone, every minute on the floor matters. FallSentry looks for falls with radar instead of a camera, so it can watch the bedroom and the bathroom too.
 
-S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gateway in each room. The Hub, our software on the site's own computer, reads each person's posture, checks in when someone is on the floor and does not get up, and then tells staff which room to go to. It is a safety service for nursing homes, assisted living, hospital rooms and older people who live alone.
+FallSentry puts two radar nodes, two night-path light nodes and a small gateway in each room. The Hub, our software on the site's own computer, reads each person's posture, checks in when someone is on the floor and does not get up, and then tells staff which room to go to. It is a safety service for nursing homes, assisted living, hospital rooms and older people who live alone.
 
 [Concept Refinement](#concept-refinement) · [Fleet Management](#fleet-management) · [Closed Loop Development](#closed-loop-development) · [MVP Demo](#mvp-demo) · [Hub software](software/hub/README.md) · [Gateway firmware](firmware/gateway/README.md) · [Device health](docs/device-management.md)
 
 | Question | Our answer |
 | --- | --- |
-| Why would a site care? | Someone who falls alone may wait on the floor until the next round. S²I alerts staff one to two minutes after a fall, without a pendant to press or a camera in the room, and lights the path at night to help prevent falls. |
-| What makes S²I different? | Posture comes from radar heights, not from where someone is. Being on the floor is a concern anywhere, and beds and sofas have their own, longer waits. Everything runs on the site's own network; staff messages name only the room, and the cloud sees only device health and how many check-ins and alerts each room had. |
+| Why would a site care? | Someone who falls alone may wait on the floor until the next round. FallSentry alerts staff one to two minutes after a fall, without a pendant to press or a camera in the room, and lights the path at night to help prevent falls. |
+| What makes FallSentry different? | Posture comes from radar heights, not from where someone is. Being on the floor is a concern anywhere, and beds and sofas have their own, longer waits. Everything runs on the site's own network; staff messages name only the room, and the cloud sees only device health and how many check-ins and alerts each room had. |
 | What works today? | One radar node, one light node, one speaker node, one gateway and the Hub on a laptop read posture and the floor, check in and alert staff in rehearsals. The speaker node asks "Are you OK?" out loud and hears the answer, the light strip breathes amber while the Hub checks in and blinks red while it calls staff, staff get a push message on their phone, and each check-in and alert is counted in Memfault. It has not been tested on a real fall or with several people. |
 
 **ESE 5180, Team T03, Velo**
@@ -26,13 +28,13 @@ S²I Fall Alert puts two radar nodes, two night-path light nodes and a small gat
 
 ## Concept Refinement
 
-On November 4 we met the teaching team and narrowed S²I to one job: **a safety service that tells staff when someone has fallen and has not got up**. It is for places where people may fall alone: nursing homes, assisted-living and senior communities, hospital rooms, and apartments of older people who live alone. The hotel night-lighting concept from September is kept below under [Concept Development](#concept-development) as a record.
+On November 4 we met the teaching team and narrowed the project to one job: **a safety service that tells staff when someone has fallen and has not got up**. It is for places where people may fall alone: nursing homes, assisted-living and senior communities, hospital rooms, and apartments of older people who live alone. The hotel night-lighting concept from September is kept below under [Concept Development](#concept-development) as a record.
 
-The cost model, power budget and both BOMs are in one spreadsheet: [S²I BOM and Cost Model, Concept Refinement](https://docs.google.com/spreadsheets/d/1FOURmsZ8csOElpEdlmBFF7V7viEgE_pXyGKMJwUGfog/edit?usp=sharing) (view only). Every price links to a saved screenshot, and every current to a datasheet page.
+The cost model, power budget and both BOMs are in one spreadsheet: [BOM and Cost Model, Concept Refinement](https://docs.google.com/spreadsheets/d/1FOURmsZ8csOElpEdlmBFF7V7viEgE_pXyGKMJwUGfog/edit?usp=sharing) (view only). Every price links to a saved screenshot, and every current to a datasheet page.
 
 ### Description
 
-**S²I Fall Alert** watches a room with 60 GHz radar instead of a camera. Two **radar nodes** high on the wall, one in the living or sleeping area and one in the bathroom, follow each person as a moving point and tell whether they are standing, sitting or on the floor. Two **light nodes** light a low path from the bed to the bathroom at night. A **gateway** in the room links the nodes to the **Hub**, our software on the site's own computer. When someone is on the floor and does not get up, or stays still in bed or on a sofa far longer than usual, S²I checks in first and then tells staff which room to go to.
+**FallSentry** watches a room with 60 GHz radar instead of a camera. Two **radar nodes** high on the wall, one in the living or sleeping area and one in the bathroom, follow each person as a moving point and tell whether they are standing, sitting or on the floor. Two **light nodes** light a low path from the bed to the bathroom at night. A **gateway** in the room links the nodes to the **Hub**, our software on the site's own computer. When someone is on the floor and does not get up, or stays still in bed or on a sofa far longer than usual, FallSentry checks in first and then tells staff which room to go to.
 
 The radar records no images and no sound, so it can cover the bathroom. The spoken check-in needs a microphone: the speaker node sends sound only while someone is speaking, through the gateway to the site's computer, which recognises it there and does not save the sound. Everything runs on the site's network. Only device health, and how many check-ins and staff alerts each room had, leave the building; positions, radar points, sound and names do not. Radar recordings stay on the site's computer and are kept 90 days by default; the Hub asks before it deletes older ones. Larger rooms can add radar or light nodes.
 
@@ -87,7 +89,7 @@ Floor times count from when the Hub first reads someone on the floor. Getting up
 
 During development a camera with pose detection served as an answer key for the radar. It recorded body keypoints only and is not part of the product.
 
-We have not tested a real fall. S²I is a prompt for staff to go and check. It is not a medical device, it does not diagnose anything, and it cannot notice every fall.
+We have not tested a real fall. FallSentry is a prompt for staff to go and check. It is not a medical device, it does not diagnose anything, and it cannot notice every fall.
 
 ### Target Market & Demographics
 
@@ -130,7 +132,7 @@ Beds and homes stand in for rooms; some rooms hold two people. The SOM is 0.07% 
 
 | Product | What is published | What we would compare in a pilot |
 | --- | --- | --- |
-| [SafelyYou](https://www.safely-you.com/solutions) | Camera-based fall detection with video review; vendor reports 1,000+ communities. A 2019 pilot in 6 facilities found 80% fewer fall-related ER visits ([AJMC](https://www.ajmc.com/journals/issue/2019/2019-vol25-n7/realtime-video-detection-of-falls-in-dementia-care-facility-and-reduced-emergency-care)). No public price | S²I sends no video, so it can cover bathrooms; is radar accurate enough without a person reviewing footage? |
+| [SafelyYou](https://www.safely-you.com/solutions) | Camera-based fall detection with video review; vendor reports 1,000+ communities. A 2019 pilot in 6 facilities found 80% fewer fall-related ER visits ([AJMC](https://www.ajmc.com/journals/issue/2019/2019-vol25-n7/realtime-video-detection-of-falls-in-dementia-care-facility-and-reduced-emergency-care)). No public price | FallSentry sends no video, so it can cover bathrooms; is radar accurate enough without a person reviewing footage? |
 | [Vayyar Care](https://vayyar.com/care-docs/b2c/) | Wall-mounted radar fall detection; one device covers about 13 ft ahead and 6.5 ft to each side. Facility price not published. Its predecessor, Walabot Home, sold for $150 plus $5/month in 2019 ([Digital Trends](https://digitaltrends.com/home/walabot-home-fall-detecting-bot)) | Bed and sofa rules, the check-in before an alert, night-path lights, and how alerts reach staff |
 | [Nobi](https://www.nobi.life/) | Ceiling lamp with fall detection sold through care providers; vendor reports 330+ communities. No public price | Installation: a lamp replaces a fixture, our nodes plug in |
 | [Aqara FP2](https://www.aqara.com/us/product/presence-sensor-fp2/specs/) | Consumer 60 GHz presence sensor with fall detection on a ceiling mount; list price $86 | A consumer device has no staff workflow, acknowledgement or fleet management |
@@ -153,7 +155,7 @@ The ten luxury hotels we emailed on September 24 are no longer our market, and n
 Questions for our first interviews:
 
 1. How is a fall found today, at night in particular, and how long can someone stay on the floor before anyone comes?
-2. How do alerts reach staff now (pendant, nurse call, phones, pagers), and which system would S²I have to join?
+2. How do alerts reach staff now (pendant, nurse call, phones, pagers), and which system would FallSentry have to join?
 3. How many false alerts per room per week would staff accept before they start ignoring them?
 4. Who would approve a sensor in a bathroom, and what would residents and families need to hear first?
 5. Who pays, and is hardware bought once or a service paid every month?
@@ -349,12 +351,12 @@ Push alerts go over the site network to staff phones at no cost; text messages a
 
 | What the customer buys | Price |
 | --- | ---: |
-| S²I Fall Alert apartment kit: 2 radar nodes, 2 light nodes, 1 gateway | $749 once |
+| FallSentry apartment kit: 2 radar nodes, 2 light nodes, 1 gateway | $749 once |
 | Add-on radar node, for a large room or a second bathroom | $149 |
 | Add-on light node, for a longer path | $129 |
 | Installation and setup | $75 per apartment |
 | Shipping | $15 per apartment |
-| S²I Care service: alert software, device health, signed updates, support | $25 per apartment per month |
+| FallSentry Care service: alert software, device health, signed updates, support | $25 per apartment per month |
 
 A standard apartment costs $839 up front and $25 a month: $1,139 in the first year, $1,739 over three years, or $1.59 a day. Without an up-front payment, the same total spread over 36 months is $48.31 a month.
 
@@ -385,13 +387,13 @@ Earlier references for the hotel concept are in [Concept Development](#concept-d
 
 *This is our concept as submitted on September 24, 2026, when the first market was luxury hotels. [Concept Refinement](#concept-refinement) replaces it.*
 
-![S²I hotel room concept](docs/assets/hotel-concept.png)
+![Hotel room concept](docs/assets/hotel-concept.png)
 
 *Concept illustration from our first pitch deck. The room model is a design, not a radar scan.*
 
 ### Product Function
 
-S²I gives indoor spaces camera-free awareness of occupancy, approximate zones and movement. Four sensing nodes report to a local gateway that combines their observations and controls wireless room devices. We focus on hotels, where this context can support night guidance lighting while detailed sensing stays inside the room.
+This concept gives indoor spaces camera-free awareness of occupancy, approximate zones and movement. Four sensing nodes report to a local gateway that combines their observations and controls wireless room devices. We focus on hotels, where this context can support night guidance lighting while detailed sensing stays inside the room.
 
 ### Product and classroom demonstration
 
@@ -735,7 +737,7 @@ We manage the gateways with Memfault, which is now part of nRF Cloud. Each gatew
 | OTA management with version information | Working on the gateway | Releases 0.3.7, 0.3.8 and 0.3.9 were activated for the `default` cohort on November 2 and installed over Wi-Fi. Every heartbeat, reboot and coredump carries the software version. The gateway now runs 0.3.10, written over USB |
 | Coredump collection | Working | A deliberate assert on 0.2.0 (October 25), decoded to function and line. Six real stack overflows on 0.3.5 (November 2), which led to a fix the same evening. No crash yet on 0.3.10 |
 | MCU reboot reasons | Working | 25 restarts: software reset, hardware watchdog, pin reset and stack overflow |
-| Metrics: battery SoC or power status | **Not built** | Every S²I device runs from a 5 V USB-C adapter and has no battery. We have not added a power-status metric |
+| Metrics: battery SoC or power status | **Not built** | Every FallSentry device runs from a 5 V USB-C adapter and has no battery. We have not added a power-status metric |
 | Metrics: Zephyr default metrics | Working | CPU use, free heap and stack, Wi-Fi and Bluetooth link statistics, uptime and crash-free hours, every hour |
 | Critical device information to the cloud | Working | `room_frames_with_tracks` and `room_tracks_peak`: in how many radar frames the room had a track, and the most tracks at once, every hour |
 | Extra credit: A/B testing or staged rollout | Not done | One gateway in one cohort |
@@ -745,7 +747,7 @@ We manage the gateways with Memfault, which is now part of nRF Cloud. Each gatew
 ```mermaid
 flowchart TB
     CD["Coredump partition<br/>48 KiB internal flash"]
-    APP["S²I application on the gateway<br/>metrics and reboot tracking"]
+    APP["Our application on the gateway<br/>metrics and reboot tracking"]
     MF["Memfault<br/>project S2I Gateway"]
     S1["Slot 1<br/>external SPI NOR flash"]
     BOOT["MCUboot<br/>signature and hash check"]

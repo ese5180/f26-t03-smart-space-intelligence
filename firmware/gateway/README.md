@@ -1,4 +1,4 @@
-# S²I room gateway
+# FallSentry room gateway
 
 Board: nRF7002 DK, application core `nrf7002dk/nrf5340/cpuapp`.
 SDK: nRF Connect SDK **v3.4.0**, built with sysbuild.
