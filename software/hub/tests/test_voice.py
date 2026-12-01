@@ -453,6 +453,18 @@ class NotFineTests(unittest.TestCase):
                      "不用了，谢谢"):
             self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
 
+    def test_a_filler_before_fine_or_fine_half_in_chinese_is_fine(self):
+        """The user, 11/30 19:32, during the alarm: "Hey, I'm fine." and "我 fine now." were no answer; only the third
+        try ended it. A filler is no more than "oh" was, and "我 fine" is "I'm fine" written half in Chinese."""
+        for said in ("Hey, I'm fine.", "我 fine now.", "Um, I'm okay.", "嘿，我没事。", "喂，我没事了", "Well, I'm fine.",
+                     "Uh, I'm good now", "我 okay"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.FINE, said)
+        for said in ("Hey, I'm not fine.", "Hey, I'm fine but my leg hurts", "Um, I can't get up", "嘿，我起不来",
+                     "我 fine, but my chest hurts", "Hey, I'm fine, just a bit dizzy", "Ah, my back hurts"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.HELP, said)
+        for said in ("我 not fine", "我 fine 吗？", "Hey, she is fine"):
+            self.assertEqual(U.by_rules(said, asking=True).kind, U.UNCLEAR, said)
+
     def test_saying_again_that_they_are_fine_is_fine(self):
         """11/27: "我说：“我没事。”" was no answer, and the question went on."""
         for said in ("我说：“我没事。”", "我说我没事", "我说了我没事", "我都说了我没事", "我说没事", "我刚说了我没事",

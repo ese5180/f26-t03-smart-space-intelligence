@@ -174,7 +174,7 @@ UNSURE = re.compile(r"没事吧\s*$|是不是没事|不知道|不清楚|说不�
 # 有点喘", "I'm okay, I hit my head") goes to the model, or is asked about again, and is never taken as fine. The rules
 # cannot list every way of not being fine; this way one they miss costs a question, not a person left on the floor
 # (eleventh review).
-FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|诶|哇|唉|哎|呃|谢谢|谢了|多谢|真的|真|都|挺|还|也|我|你|是|就|很|"
+FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|诶|哇|唉|哎|呃|嘿|喂|咳|欸|谢谢|谢了|多谢|真的|真|都|挺|还|也|我|你|是|就|很|"
                         r"(不好|不想|不用|不要)(老|总|一直)?(麻烦|打扰)(你们|你|大家|别人)?|不好意思|关心|关照|你忙你的|忙你的|你去忙吧|你忙吧|"
                         r"做饭|睡觉|睡着|睡呢|快要?睡了?|要睡了|准备睡了?|儿|no se preocupe|no te preocupes|no pasa nada|"
                         r"好的|好|行|对|放心|别担心|不用担心|擔心|担心|不用麻烦|不麻烦|不用|不需要|别叫人|不用叫人|不要叫人|没什么|没啥|一切|"
@@ -190,6 +190,8 @@ FINE_EXTRA = re.compile(r"嗯|啊|哦|噢|呀|啦|哈|吧|了|的|呢|嘛|喔|�
                         r"i'?m|i am|i|okay|ok|thanks|thank you|really|just|totally|honestly|seriously|"
                         r"all|good|fine|everything|it'?s|is|don'?t worry|no need|no thanks|resting|relaxing|reading|"
                         r"watching tv|taking a rest|a bit|tired|oh|dear|asleep|sleeping|now|"
+                        # a filler before it, as "oh" ("Hey, I'm fine.", "Um, I'm okay.": the alarm went on, 11/30)
+                        r"hey|um+|uh+|hmm+|mm+|ah|eh|huh|well|"
                         # sitting down, and the alarm or the question sent away, or a demonstration, beside it (11/27)
                         r"sat down|sitting( down)?|stop the (alarm|siren)|turn (off )?the (alarm|siren)( off)?|"
                         r"(just )?testing|(just )?a test|(it'?s )?(just )?a demo|demo(nstration)?)\b", re.I)
@@ -326,6 +328,8 @@ FINE_WORDS = re.compile(_ZH_FINE + r"|我很好|我挺好|不用(了|担心)?|�
                         r"i'?m (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i am (really |totally |completely |perfectly |absolutely |actually |quite )?(fine|okay|ok|alright|all right|good)|"
                         r"i'?m (back )?up\b|i got (back )?up\b|i'?m (back )?on my feet|"
+                        # "I'm fine" written half in Chinese, "我 fine now." (11/30: during the alarm it was no answer)
+                        r"我\s*(fine|okay|ok|alright|all right|good)\b|"
                         r"no,? thanks|no need|all good|it'?s (okay|ok|fine)|never ?mind|nothing('?s| is)? wrong|don'?t worry( about me)?|"
                         r"i feel (fine|okay|ok|alright|all right|good)|i'?m doing (fine|okay|ok|alright|all right|good|well)|"
                         r"doing (fine|okay|ok|well)|no worries|i'?m alright-?ish|"
