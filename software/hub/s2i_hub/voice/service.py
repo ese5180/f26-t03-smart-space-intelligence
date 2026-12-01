@@ -921,7 +921,9 @@ class VoiceService:
         assistant = getattr(self, "assistant", None)
         if level is None or near <= -100 or assistant is None or assistant.asking or assistant.alarm:
             return False
-        if assistant.confirm_pending or assistant.confirming_ms is not None:
+        # its answer, as long as the assistant itself waits for one (P3FE: confirming_ms stays set after it lapses)
+        asked = assistant.confirming_ms
+        if assistant.confirm_pending or (asked is not None and wall_ms() - asked < CONFIRM_MS):
             return False
         if text and (U.call_level(text) or U.by_rules(text).kind == U.HELP):
             return False
