@@ -66,7 +66,7 @@ def new_board_words(jlink, name=None, this=False):
     this room's gateway (review of P3BW: the words said only "the board on the USB cable")."""
     which = f"the board on J-Link {jlink}" + (f", {name}, this room's gateway" if this else "")
     return (f"New board writes a new bootloader, radio software and software to {which}. Its Wi-Fi networks stay. "
-            "Only for a board that has never run FallSentry, or to give this room's gateway a new bootloader. Go ahead?")
+            "Only for a board that has never run this project's gateway firmware, or to give this room's gateway a new bootloader. Go ahead?")
 RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
 RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the switch on say what the radar does
 RADAR_STOP_WAIT_MS = 30_000  # still counting this long after the switch, it is running whatever was asked
@@ -2790,7 +2790,7 @@ class Hub:
             checks.append({"name": name, "good": bool(good), "fix": "" if good else fix})
 
         real = [s for s in self.states.values() if s.kind == "gateway"]
-        check("A real gateway is set up", real, "This Hub was started for practice only. Open FallSentry Hub from its desktop icon")
+        check("A real gateway is set up", real, "This Hub was started for practice only. Open it from its icon on the desktop")
         for state in real:
             snapshot = state.snapshot(now)
             check("Gateway connected", state.connected, "It can take a minute to find. If it does not appear, check its power and that it is on the same Wi-Fi as this computer")

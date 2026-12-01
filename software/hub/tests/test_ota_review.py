@@ -239,7 +239,7 @@ class OwnJLink(Bench):
     def test_new_board_is_not_for_a_board_running_as_another_gateway(self):
         """Review of 3009a88: an unregistered gateway, running, passed as a new board."""
         self.assertIsNone(self.which("1050999999", {"serial": None, "jlink": None}, whole=True))   # nothing answers: new
-        self.assertIn("running FallSentry as another gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
+        self.assertIn("running this project's gateway firmware as another gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
                                                                    whole=True, said={"serial": "0000AAAA0000"}))
         self.assertIsNone(self.which("1050999999", {"serial": "F4CE36001658", "jlink": None}, whole=True,
                                      said={"serial": "F4CE36001658"}))

@@ -727,7 +727,7 @@ class Installing(Bench):
         boards = ["1050785123", "1050700001", "1050700002"]
         answers = {"1050700001": {"serial": "F4CE36009999", "jlink": "1050700001"}}
         expect = {"board": "gateway:F4CE36001658", "serial": "F4CE36001658", "jlink": None}
-        for chosen, words in (("1050785123", "another gateway"), ("1050700001", "running FallSentry as another gateway"),
+        for chosen, words in (("1050785123", "another gateway"), ("1050700001", "running this project's gateway firmware as another gateway"),
                               ("1050799999", "not plugged in")):
             with self.subTest(chosen=chosen):
                 self.commands.clear()

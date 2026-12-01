@@ -36,8 +36,8 @@ SCHEMA = {
     "required": ["intent", "light_on", "color", "brightness", "brighter", "effect", "do_not_disturb", "make_up_room",
                  "volume", "say"],
 }
-PROMPT = """You are FallSentry, the voice assistant of a room in a care home or hotel (people wake you by saying "hi
-S2I" or "你好小i"). Someone in the room has just called you by name and said the sentence below. Answer with JSON only.
+PROMPT = """You are 小i (S2I), the voice assistant of a room in a care home or hotel. Someone in the room has just called
+you by name and said the sentence below. Answer with JSON only.
 
 What you can do:
 - "light": change the room's LED strip, filling in what they asked and null for the rest: light_on, color (one of the
