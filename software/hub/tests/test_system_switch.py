@@ -75,7 +75,7 @@ class Switching(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.3)   # frames keep coming from the gateway
         self.assertIsNone(self.state.frame)
         self.assertEqual(self.state.care.snapshot(0), None)
-        self.assertIn("S²I is switched off", self.hub.start_drill("gw-1", "fall"))
+        self.assertIn("FallSentry is switched off", self.hub.start_drill("gw-1", "fall"))
         self.hub.update_settings({"system": {"on": True}})
         await wait_for(lambda: self.state.frame)
 
@@ -95,10 +95,10 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             await wait_for(lambda: len(told) >= 2 and "watching Demo room" in told[-1][0] and "again" in told[-1][0])
         # watching again only on a frame since it was switched on: told at once if one has come, else not yet and then
         # once one comes (review 20B)
-        self.assertEqual(told[0], ("S2I stopped watching Demo room", False))
-        self.assertIn(told[1:], ([("S2I is watching Demo room again", False)],
-                                 [("S2I is on, but not watching Demo room yet", False),
-                                  ("S2I is watching Demo room for falls again", False)]))
+        self.assertEqual(told[0], ("FallSentry stopped watching Demo room", False))
+        self.assertIn(told[1:], ([("FallSentry is watching Demo room again", False)],
+                                 [("FallSentry is on, but not watching Demo room yet", False),
+                                  ("FallSentry is watching Demo room for falls again", False)]))
 
     async def test_staff_hear_that_watching_for_falls_was_switched_off_and_on(self):
         """B-053: switched off on its own, S2I staying on, it went only into History."""
@@ -113,11 +113,11 @@ class Switching(unittest.IsolatedAsyncioTestCase):
             self.hub.update_settings({"care": {"enabled": False}})
             await wait_for(lambda: told)
             self.hub.update_settings({"care": {"enabled": True}})
-            await wait_for(lambda: len(told) >= 2 and told[-1][0] == "S2I is watching Demo room for falls again")
-        self.assertEqual(told[0], ("S2I stopped watching Demo room for falls", False))
-        self.assertIn(told[1:], ([("S2I is watching Demo room for falls again", False)],
-                                 [("S2I is not watching Demo room yet", False),
-                                  ("S2I is watching Demo room for falls again", False)]))
+            await wait_for(lambda: len(told) >= 2 and told[-1][0] == "FallSentry is watching Demo room for falls again")
+        self.assertEqual(told[0], ("FallSentry stopped watching Demo room for falls", False))
+        self.assertIn(told[1:], ([("FallSentry is watching Demo room for falls again", False)],
+                                 [("FallSentry is not watching Demo room yet", False),
+                                  ("FallSentry is watching Demo room for falls again", False)]))
 
     async def test_the_assistant_is_off_while_switched_off_and_its_model_let_go(self):
         self.hub.config.voice_models = Path(self.folder.name)
@@ -160,7 +160,7 @@ class Page(unittest.TestCase):
         changes = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "settings.safety"]
         self.assertEqual(changes, [{"what": "system", "on": False}])
         checks = {c["name"]: c["good"] for c in self.client.get("/api/check").json()}
-        self.assertFalse(checks["S²I is switched on"])
+        self.assertFalse(checks["FallSentry is switched on"])
 
 
 if __name__ == "__main__":

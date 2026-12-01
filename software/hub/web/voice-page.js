@@ -114,7 +114,7 @@ export class VoicePage {
       settings = await response.json();
     } catch {
       // said, and no poll started on nothing (review C5-13, B-082)
-      if (this.opened && opening === this.opening) this.said('S²I Hub is not responding. Try again in a moment.', true);
+      if (this.opened && opening === this.opening) this.said('FallSentry Hub is not responding. Try again in a moment.', true);
       return false;
     }
     if (!this.opened || opening !== this.opening) return true;

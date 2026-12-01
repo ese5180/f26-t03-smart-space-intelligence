@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#b24e2a">
-<title>S²I Hub</title>
+<title>FallSentry Hub</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
@@ -43,7 +43,7 @@
 </svg>
 
 <nav class="rail" aria-label="Sections">
-  <a class="mark" href="#home" aria-label="S²I home"><img src="icon.svg" alt="" width="48" height="48"></a>
+  <a class="mark" href="#home" aria-label="FallSentry home"><img src="icon.svg" alt="" width="48" height="48"></a>
   <a href="#home" data-page="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>Home</a>
   <a href="#areas" data-page="areas"><svg class="icon" aria-hidden="true"><use href="#i-areas"/></svg>Areas</a>
   <a href="#room" data-page="room"><svg class="icon" aria-hidden="true"><use href="#i-room"/></svg>Room</a>
@@ -53,7 +53,7 @@
   <a href="#software" data-page="software"><svg class="icon" aria-hidden="true"><use href="#i-radio"/></svg>Software</a>
   <a href="#history" data-page="history"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</a>
   <a href="#settings" data-page="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
-  <button type="button" class="rail-close" id="power" aria-pressed="true" aria-label="S²I is on. Switch it off"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span id="power-label">On</span></button>
+  <button type="button" class="rail-close" id="power" aria-pressed="true" aria-label="FallSentry is on. Switch it off"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg><span id="power-label">On</span></button>
   <p class="rail-foot">T03 Velo</p>
 </nav>
 
@@ -74,7 +74,7 @@
     <button type="button" class="wake-button" id="wake-voice" hidden aria-label="Wake the voice assistant"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span id="wake-voice-label">Wake</span></button>
     <p class="source-plate" id="source-label" data-source="none">Not connected</p>
   </header>
-  <p class="banner" id="hub-lost" role="alert" hidden>Reconnecting to S²I Hub.</p>
+  <p class="banner" id="hub-lost" role="alert" hidden>Reconnecting to FallSentry Hub.</p>
   <p class="banner safety-off" id="safety-off" role="status" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg><span id="safety-words"></span>
     <button type="button" class="button" id="safety-on">Turn back on</button>
@@ -128,7 +128,7 @@
           <button type="button" class="button primary" id="care-ok">They are OK</button>
           <label class="care-by"><span class="visually-hidden">Checked by</span><input id="care-by" maxlength="40" placeholder="Your name (optional)" autocomplete="off"></label>
         </div>
-        <p class="care-small">A prompt to go and look. S²I is not a medical device and cannot notice every fall.</p>
+        <p class="care-small">A prompt to go and look. FallSentry is not a medical device and cannot notice every fall.</p>
       </aside>
     </section>
 
@@ -172,7 +172,7 @@
     <aside class="side" id="side-areas" aria-label="Area editor" hidden>
       <section>
         <h2>Areas</h2>
-        <p class="hint">Areas are the places S²I keeps an eye on. Drag on the floor to add one, then give it a name. Each square is 1 metre.</p>
+        <p class="hint">Areas are the places FallSentry keeps an eye on. Drag on the floor to add one, then give it a name. Each square is 1 metre.</p>
         <button type="button" class="button" id="zone-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add an area</button>
         <button type="button" class="button quiet" id="zone-places">Or walk to each place</button>
       </section>
@@ -309,7 +309,7 @@
       </div>
       <section class="card update-card" id="boards-card">
         <h3>Boards</h3>
-        <p class="hint">Each board is known by its own chip and named when it is first seen. Only certified radar, light and speaker nodes are used: a XIAO nobody here has certified sends nothing that is used, even with S²I's own software on it, and each gateway connects only to its own. Give a board a name that says where it is.</p>
+        <p class="hint">Each board is known by its own chip and named when it is first seen. Only certified radar, light and speaker nodes are used: a XIAO nobody here has certified sends nothing that is used, even with FallSentry's own software on it, and each gateway connects only to its own. Give a board a name that says where it is.</p>
         <p class="hint" id="boards-empty">No board has said which it is yet. Gateways from software 0.3.16 do, with the nodes they have.</p>
         <ul class="board-list" id="board-list"></ul>
         <p class="hint" id="boards-note" role="status"></p>
@@ -623,7 +623,7 @@
       </section>
       <section id="panel-alerts" role="tabpanel" aria-labelledby="tab-alerts" hidden>
         <div class="tools">
-          <p class="hint" id="alerts-sum">Each time S²I asked after someone or raised the alarm, and how fast someone answered.</p>
+          <p class="hint" id="alerts-sum">Each time FallSentry asked after someone or raised the alarm, and how fast someone answered.</p>
           <label class="field inline">From
             <select id="alerts-days">
               <option value="1">The last 24 hours</option>
@@ -704,7 +704,7 @@
         </section>
         <section class="card">
           <h3>Someone may need help</h3>
-          <p class="hint">If someone stays on the floor, anywhere, stops suddenly and stays down, or stays still for a long time away from a bed, chair or sofa, S²I asks first and then tells staff. Beds and sofas have waits of their own, below. It cannot notice every fall and is not a medical device.</p>
+          <p class="hint">If someone stays on the floor, anywhere, stops suddenly and stays down, or stays still for a long time away from a bed, chair or sofa, FallSentry asks first and then tells staff. Beds and sofas have waits of their own, below. It cannot notice every fall and is not a medical device.</p>
           <label class="switch"><input type="checkbox" id="set-care-on"> Turn on</label>
           <div class="edges">
             <label class="field">Ask after, min <input id="set-care-check" type="number" min="0.5" step="0.5"></label>
@@ -715,7 +715,7 @@
         </section>
         <section class="card">
           <h3>Beds and sofas</h3>
-          <p class="hint">Draw the bed and the sofa in Areas. S²I asks if someone stays in bed much longer than a night, keeps still in a bed or on a sofa during the day, or goes down suddenly there, and tells staff if nobody answers. On a sofa it reminds the person to get up and move about, and tells nobody. Being on the floor counts first, anywhere. The radar measures no breathing, so a nap can be asked about too. The nights need the person's agreement under Looking after someone, which also sets how long up at night is too long.</p>
+          <p class="hint">Draw the bed and the sofa in Areas. FallSentry asks if someone stays in bed much longer than a night, keeps still in a bed or on a sofa during the day, or goes down suddenly there, and tells staff if nobody answers. On a sofa it reminds the person to get up and move about, and tells nobody. Being on the floor counts first, anywhere. The radar measures no breathing, so a nap can be asked about too. The nights need the person's agreement under Looking after someone, which also sets how long up at night is too long.</p>
           <label class="switch"><input type="checkbox" id="set-rest-on"> Turn on</label>
           <div class="edges">
             <label class="field">Night from <input id="set-rest-from" placeholder="21:00"></label>
@@ -784,7 +784,7 @@
         </section>
         <section class="card">
           <h3>Home Assistant</h3>
-          <p class="hint">Show this room in Home Assistant, so your own automations can use it. S²I shares whether the room and its areas look occupied, how many people it sees, and whether someone may need help. It never shares where anyone is, or anything about the bathroom, the bed or sleep. If the radar goes quiet the room shows as unavailable, never as empty.</p>
+          <p class="hint">Show this room in Home Assistant, so your own automations can use it. FallSentry shares whether the room and its areas look occupied, how many people it sees, and whether someone may need help. It never shares where anyone is, or anything about the bathroom, the bed or sleep. If the radar goes quiet the room shows as unavailable, never as empty.</p>
           <label class="switch"><input type="checkbox" id="set-ha-on"> Turn on</label>
           <div class="edges">
             <label class="field">Broker address <input id="set-ha-host" placeholder="homeassistant.local" maxlength="253" autocomplete="off"></label>
@@ -818,8 +818,8 @@
         </section>
         <section class="card">
           <h3>This computer</h3>
-          <p class="hint">Closing this window leaves S²I running and watching the room. The switch at the bottom of the left-hand bar stops and starts the radar, the light strip and the voice assistant. Close S²I Hub closes the Hub program itself, as Close S2I Hub on the desktop does.</p>
-          <button type="button" class="button" id="close-open"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close S²I Hub</button>
+          <p class="hint">Closing this window leaves FallSentry running and watching the room. The switch at the bottom of the left-hand bar stops and starts the radar, the light strip and the voice assistant. Close FallSentry Hub closes the Hub program itself, as its Close icon on the desktop does.</p>
+          <button type="button" class="button" id="close-open"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close FallSentry Hub</button>
         </section>
       </div>
     </section>
@@ -828,13 +828,13 @@
 
 <dialog class="confirm" id="close-dialog" aria-labelledby="close-title">
   <form method="dialog">
-    <h2 id="close-title">Close S²I Hub?</h2>
+    <h2 id="close-title">Close FallSentry Hub?</h2>
     <p class="confirm-warn" id="close-warn" hidden>Someone may need help right now. Closing ends the check-in and the alarm, and nobody will be told.</p>
     <p>The speaker and the voice assistant stop, the light strip goes dark, the language model leaves the graphics card, and the Hub and this window close.</p>
-    <p class="hint">Nothing watches the room until S²I Hub is opened again from the desktop. The radar, the gateway and the speaker stay powered. To stop them for a while and keep the Hub, use the On switch in the left-hand bar instead.</p>
+    <p class="hint">Nothing watches the room until FallSentry Hub is opened again from the desktop. The radar, the gateway and the speaker stay powered. To stop them for a while and keep the Hub, use the On switch in the left-hand bar instead.</p>
     <div class="confirm-actions">
       <button class="button" value="cancel" autofocus>Keep running</button>
-      <button class="button primary" value="close" id="close-confirm"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close S²I Hub</button>
+      <button class="button primary" value="close" id="close-confirm"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Close FallSentry Hub</button>
     </div>
   </form>
 </dialog>
@@ -851,10 +851,10 @@
 <div class="closed-screen" id="closed-screen" hidden>
   <div class="closed-card">
     <svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>
-    <h1 id="closed-title" aria-live="polite">Closing S²I</h1>
+    <h1 id="closed-title" aria-live="polite">Closing FallSentry</h1>
     <ul class="closed-list" id="closed-list"></ul>
     <p class="hint" id="closed-note" aria-live="polite"></p>
-    <button type="button" class="button" id="closed-back" hidden>Back to S²I</button>
+    <button type="button" class="button" id="closed-back" hidden>Back to FallSentry</button>
   </div>
 </div>
 </body>

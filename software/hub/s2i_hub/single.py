@@ -32,7 +32,7 @@ def hold(folder: Path):
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         stream.close()
-        raise AlreadyRunning(f"Another S²I Hub is already running with {folder}") from exc
+        raise AlreadyRunning(f"Another FallSentry Hub is already running with {folder}") from exc
     return stream
 
 
@@ -54,4 +54,4 @@ def hold_live(name=None):
     if handle:
         kernel32.CloseHandle(wintypes.HANDLE(handle))
     # there already, or another user's that this one may not open: either way another Hub has the hardware
-    raise AlreadyRunning("Another S²I Hub on this computer is connected to the room's gateway; close it first")
+    raise AlreadyRunning("Another FallSentry Hub on this computer is connected to the room's gateway; close it first")

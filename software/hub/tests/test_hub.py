@@ -112,7 +112,7 @@ class GatewayEndToEnd(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(told, [], "nothing set up, nobody told")
             self.hub.settings.update({"notify": {"ntfy_url": "https://ntfy.example/room"}})
             await self.hub.close_down()
-        self.assertEqual(told, [("S2I stopped watching Demo room", False)])
+        self.assertEqual(told, [("FallSentry stopped watching Demo room", False)])
 
     async def test_checks_and_alerts_go_to_the_gateway_for_memfault(self):
         await self.start_hub()
@@ -711,7 +711,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/wifi/nobody").status_code, 404)
 
     def test_page_is_served(self):
-        self.assertIn("S²I Hub", self.client.get("/").text)
+        self.assertIn("FallSentry Hub", self.client.get("/").text)
 
     def test_the_page_is_checked_for_changes_every_time_it_loads(self):
         # nothing kept at all: "no-cache" let a page check its old script by size and time and keep it (review

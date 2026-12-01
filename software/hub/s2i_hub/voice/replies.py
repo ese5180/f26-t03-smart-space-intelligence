@@ -60,7 +60,7 @@ REPLIES = {
         "not_understood": "Sorry, I didn't quite get that. Could you say it again?",
         "thinking": "Hmm, let me think.",
         "bye": "Okay, just call me if you need me.",
-        "test": "Hi there, I'm S2I.",
+        "test": "Hi there, I'm FallSentry.",
     },
     "ja": {
         "help_unset": "わかりました。警報を出しましたが、今スタッフに連絡できません。大きな声で助けを呼ぶか、電話で誰かを呼んでください。",
@@ -87,7 +87,7 @@ REPLIES = {
         "not_understood": "すみません、もう一度言ってください。",
         "thinking": "ええと、ちょっと考えますね。",
         "bye": "わかりました。また呼んでくださいね。",
-        "test": "こんにちは、S2Iです。",
+        "test": "こんにちは、FallSentryです。",
     },
     "ko": {
         "help_unset": "알겠습니다. 경보를 울렸지만 지금 직원에게 연락이 되지 않아요. 큰 소리로 도움을 요청하거나 전화로 사람을 불러 주세요.",
@@ -114,7 +114,7 @@ REPLIES = {
         "not_understood": "죄송해요, 다시 말씀해 주시겠어요?",
         "thinking": "음, 잠깐 생각해 볼게요.",
         "bye": "네, 필요하면 또 불러 주세요.",
-        "test": "안녕하세요, S2I입니다.",
+        "test": "안녕하세요, FallSentry입니다.",
     },
     "es": {
         "help_unset": "De acuerdo, he activado la alarma, pero ahora no puedo avisar al personal. Pida ayuda en voz alta o llame a alguien por teléfono.",
@@ -141,7 +141,7 @@ REPLIES = {
         "not_understood": "Perdone, no le he entendido. ¿Puede repetirlo?",
         "thinking": "Mmm, déjeme pensar.",
         "bye": "De acuerdo, llámeme si me necesita.",
-        "test": "Hola, soy S2I.",
+        "test": "Hola, soy FallSentry.",
     },
     "fr": {
         "help_unset": "D'accord, j'ai déclenché l'alarme, mais je ne peux pas joindre le personnel pour l'instant. Appelez à l'aide ou téléphonez à quelqu'un.",
@@ -168,7 +168,7 @@ REPLIES = {
         "not_understood": "Pardon, je n'ai pas compris. Pouvez-vous répéter ?",
         "thinking": "Hmm, laissez-moi réfléchir.",
         "bye": "D'accord, appelez-moi si vous avez besoin.",
-        "test": "Bonjour, je suis S2I.",
+        "test": "Bonjour, je suis FallSentry.",
     },
     "de": {
         "help_unset": "In Ordnung, ich habe Alarm ausgelöst, kann das Personal aber gerade nicht erreichen. Rufen Sie laut um Hilfe oder rufen Sie jemanden an.",
@@ -195,7 +195,7 @@ REPLIES = {
         "not_understood": "Entschuldigung, das habe ich nicht verstanden. Können Sie es wiederholen?",
         "thinking": "Hm, einen Moment, ich überlege.",
         "bye": "Gut, rufen Sie mich, wenn Sie mich brauchen.",
-        "test": "Hallo, ich bin S2I.",
+        "test": "Hallo, ich bin FallSentry.",
     },
 }
 LANGUAGES = {"zh": "中文", "en": "English", "ja": "日本語", "ko": "한국어", "es": "Español", "fr": "Français", "de": "Deutsch"}

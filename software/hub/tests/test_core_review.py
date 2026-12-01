@@ -39,7 +39,7 @@ class Closing(unittest.TestCase):
                 return told, done, took, began
         told, done, took, began = asyncio.run(run())
         self.assertEqual(len(told), 1)
-        self.assertTrue(told[0][1].startswith("S2I stopped watching"), told)
+        self.assertTrue(told[0][1].startswith("FallSentry stopped watching"), told)
         self.assertLess(told[0][0] - began, .5, "staff are told before anything else is waited for")
         self.assertFalse(done["model_released"])
         self.assertLess(took, 3)

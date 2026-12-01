@@ -124,7 +124,7 @@ export class RoomPage {
     } catch {
       if (asked !== this.reads) return null;
       if (older()) return this.holding();
-      this.note = 'The room could not be read from S²I Hub. Try again in a moment.';
+      this.note = 'The room could not be read from FallSentry Hub. Try again in a moment.';
       this.render();
       return false;   // opened again once the Hub answers (review C5-13, B-082)
     }
@@ -246,7 +246,7 @@ export class RoomPage {
       this.note = 'Saved.';
       this.render();
     } catch {
-      $('room-status').textContent = 'S²I Hub is not responding. Try again in a moment.';
+      $('room-status').textContent = 'FallSentry Hub is not responding. Try again in a moment.';
     }
   }
 

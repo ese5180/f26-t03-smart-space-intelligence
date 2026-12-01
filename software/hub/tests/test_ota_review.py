@@ -239,7 +239,7 @@ class OwnJLink(Bench):
     def test_new_board_is_not_for_a_board_running_as_another_gateway(self):
         """Review of 3009a88: an unregistered gateway, running, passed as a new board."""
         self.assertIsNone(self.which("1050999999", {"serial": None, "jlink": None}, whole=True))   # nothing answers: new
-        self.assertIn("running S²I as another gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
+        self.assertIn("running FallSentry as another gateway", self.which("1050999999", {"serial": "F4CE36001658", "jlink": None},
                                                                    whole=True, said={"serial": "0000AAAA0000"}))
         self.assertIsNone(self.which("1050999999", {"serial": "F4CE36001658", "jlink": None}, whole=True,
                                      said={"serial": "F4CE36001658"}))
@@ -568,7 +568,7 @@ class UsbTarget(unittest.TestCase):
                          "nothing to change while B's own list is read")
         self.assertEqual(out["b_read"], {"saved": ["B-saved", "Shared"], "near": ["B-near"],
                                          "rows": ["B-saved", "Shared", "B-near"], "seen": b,
-                                         "here": "A gateway S²I has not seen on Wi-Fi yet is plugged in by USB (J-Link 102). "})
+                                         "here": "A gateway FallSentry has not seen on Wi-Fi yet is plugged in by USB (J-Link 102). "})
         self.assertEqual([(w["path"], w["seen_serial"]) for w in out["writes"]],
                          [("/forget", "AAAA0001"), ("/forget", "BBBB0002")], "each row says the board it was drawn for")
 

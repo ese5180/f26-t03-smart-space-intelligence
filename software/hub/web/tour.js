@@ -4,7 +4,7 @@ const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 const STEPS = [
   {say: 'Radar sees where someone is. There is no camera in this room.', wait: 5000},
   {say: 'Standing by the window and waving works the curtains.', act: 'wave', wait: 15000},
-  {say: 'If someone stops suddenly and stays down, S²I asks first...', act: 'fall', wait: 13000},
+  {say: 'If someone stops suddenly and stays down, FallSentry asks first...', act: 'fall', wait: 13000},
   {say: '...and if nobody answers, it tells staff.', wait: 10000},
   {say: 'Getting up ends the concern.', act: 'get_up', wait: 8000},
   {say: 'When someone goes out, the room waits to be sure before it looks empty.', act: 'go_out', wait: 34000},

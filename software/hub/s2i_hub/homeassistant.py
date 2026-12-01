@@ -172,9 +172,9 @@ class HomeAssistant:
         reporting = state.reporting(now_ms)
         self.posture_seen = self.posture_seen or (reporting and any(target["posture"] for target in state.frame["targets"]))
         entities = self._entities(state)
-        shared = {"availability_topic": self.available, "origin": {"name": "S²I Hub"},
+        shared = {"availability_topic": self.available, "origin": {"name": "FallSentry Hub"},
                   "device": {"identifiers": [self.device], "name": f"{self.settings['room_name']}{' (practice)' if state.kind == 'simulator' else ''}",
-                             "manufacturer": "T03 Velo", "model": "S²I Hub"}}
+                             "manufacturer": "T03 Velo", "model": "FallSentry Hub"}}
         messages = {f"{DISCOVERY}{platform}/{self.device}/{key}/config":
                     json.dumps({**fields, **shared, "unique_id": f"{self.device}_{key}", "state_topic": f"{self.root}/{key}"}, sort_keys=True)
                     for key, (platform, fields) in entities.items()}
@@ -231,7 +231,7 @@ class HomeAssistant:
     def _words(self, now_ms):
         ha, state, host = self.settings["homeassistant"], self._source(), self.settings["homeassistant"]["host"]
         if not self.make_client:
-            return "bad" if ha["enabled"] else "", f"One piece is missing on this computer: paho-mqtt. Whoever set up S²I can add it with pip install {PIN}, then start S²I again."
+            return "bad" if ha["enabled"] else "", f"One piece is missing on this computer: paho-mqtt. Whoever set up FallSentry can add it with pip install {PIN}, then start FallSentry again."
         if not ha["enabled"]:
             return "", "Off. Nothing is shared with Home Assistant."
         if not host:
@@ -239,9 +239,9 @@ class HomeAssistant:
         if self.using != self._wanted() or self.link is None:
             return "", f"Trying to reach {host}."
         if self.link == REFUSED:
-            return "bad", f"{host} would not let S²I in. Check the user name and password."
+            return "bad", f"{host} would not let FallSentry in. Check the user name and password."
         if self.link == UNREACHABLE:
-            return "bad", f"Cannot reach {host}. S²I keeps trying, and the room carries on working here."
+            return "bad", f"Cannot reach {host}. FallSentry keeps trying, and the room carries on working here."
         practice = " This is practice, so it appears as a device of its own." if state.kind == "simulator" else ""
         if not state.reporting(now_ms):
             return "", f"Connected to {host}. The radar is not reporting, so this room is marked unavailable.{practice}"

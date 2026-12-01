@@ -538,7 +538,7 @@ def create_app(hub):
         except Exception as exc:   # noqa: BLE001 - the process ends however this went
             print(f"hub: stopping: {exc!r}", file=sys.stderr, flush=True)
 
-    app = FastAPI(title="S2I Hub", lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
+    app = FastAPI(title="FallSentry Hub", lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*LOCAL_HOSTS, "testserver"])
 

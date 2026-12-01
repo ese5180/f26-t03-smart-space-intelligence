@@ -115,7 +115,7 @@ export class SoftwarePage {
       if (!response.ok) throw new Error('not read');
       this.details = await response.json();
     } catch {
-      this.say('S²I Hub is not responding. Try again in a moment.');   // said, not left empty (review C5-13, B-082)
+      this.say('FallSentry Hub is not responding. Try again in a moment.');   // said, not left empty (review C5-13, B-082)
       return false;
     }
     for (const entry of this.rows.values()) {

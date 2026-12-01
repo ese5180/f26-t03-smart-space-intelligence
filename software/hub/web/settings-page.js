@@ -124,7 +124,7 @@ const counted = (a, b) => a && b && a.run === b.run && Number.isFinite(a.version
 // whether two stamps say different runs of the Hub: then neither tells which is newer
 const otherRuns = (a, b) => Boolean(a?.run && b?.run && a.run !== b.run);
 // a save and the read on screen came from different runs, and no later read could confirm the current value
-const SAVED_UNSURE = 'Saved. S²I Hub started again meanwhile: reload the page to see the settings as it has them now.';
+const SAVED_UNSURE = 'Saved. FallSentry Hub started again meanwhile: reload the page to see the settings as it has them now.';
 
 // values with the one at path set, the rest as they were
 function withValue(values, path, value) {
@@ -203,7 +203,7 @@ export class SettingsPage {
       this.showRadar();
       this.say(changingUnit ? 'Shown in the new unit.' : 'Saved. Postures use the new height from now.');
     } catch {
-      this.say('S²I Hub is not responding. Try again in a moment.', true);
+      this.say('FallSentry Hub is not responding. Try again in a moment.', true);
     }
   }
 
@@ -278,7 +278,7 @@ export class SettingsPage {
       if (response.ok) this.note(value ? 'Password saved on this computer.' : 'Password forgotten.');
       else this.note((await response.json().catch(() => null))?.detail || 'That could not be saved.', true);
     } catch {
-      this.note('S²I Hub is not responding. Try again in a moment.', true);
+      this.note('FallSentry Hub is not responding. Try again in a moment.', true);
     }
   }
 
@@ -342,7 +342,7 @@ export class SettingsPage {
       // the Hub not answering: said, and nothing filled from nothing; a save after it threw in fill() (review C5-13,
       // B-082)
       if (opened === this.opens && this.readFailed(asked) === false && !this.unsure) {
-        this.say('S²I Hub is not responding. Try again in a moment.', true);
+        this.say('FallSentry Hub is not responding. Try again in a moment.', true);
       }
       return false;
     }
@@ -448,7 +448,7 @@ export class SettingsPage {
       if (!this.unsure) this.say('Saved.');
       if (ours) this.note('');
     } catch {
-      if (this.lastSave[path] === save) this.say('S²I Hub is not responding. Try again in a moment.', true);
+      if (this.lastSave[path] === save) this.say('FallSentry Hub is not responding. Try again in a moment.', true);
     }
   }
 
@@ -528,7 +528,7 @@ export class SettingsPage {
       const {taken} = await response.json();
       this.say(`The retention limits now apply to ${taken} earlier ${taken === 1 ? 'recording' : 'recordings'}, from the next tidy.`);
     } catch {
-      this.say('S²I Hub is not responding. Try again in a moment.', true);
+      this.say('FallSentry Hub is not responding. Try again in a moment.', true);
     } finally {
       button.disabled = false;
       this.showRecordings();

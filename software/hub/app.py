@@ -107,7 +107,7 @@ def say(message):
     """A message box: the launcher has no console, and its failures were silent."""
     try:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, message, "S²I Hub", 0x30)
+        ctypes.windll.user32.MessageBoxW(None, message, "FallSentry Hub", 0x30)
     except Exception:   # noqa: BLE001 - not on Windows: the log has it
         print(message, file=sys.stderr)
 
@@ -152,18 +152,18 @@ def main():
         # moment and said it had not started (review 23C); looked at twice, "hub" then "busy" warned (22C)
         holder = held_until_known(waiting=("busy", None))
         if holder is None:
-            say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
+            say(f"FallSentry Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
             return
     if holder == "hub":
         if not background:
             open_window()
     elif holder == "other":
-        say(f"Another program is using port {PORT}, so S²I Hub cannot start. Close that program, then open S²I Hub again.")
+        say(f"Another program is using port {PORT}, so FallSentry Hub cannot start. Close that program, then open FallSentry Hub again.")
     elif holder == "busy":
-        say(f"Something holds port {PORT} and has not said it is S²I Hub. If S²I Hub is busy, open it again in a "
+        say(f"Something holds port {PORT} and has not said it is FallSentry Hub. If FallSentry Hub is busy, open it again in a "
             f"moment; if not, close the program using the port. Its log is {LOG}.")
     else:
-        say(f"S²I Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
+        say(f"FallSentry Hub did not start within {START_TIMEOUT_S} s. Its log is {LOG}.")
 
 
 if __name__ == "__main__":

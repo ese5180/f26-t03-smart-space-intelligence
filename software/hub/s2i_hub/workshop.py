@@ -404,7 +404,7 @@ class Workshop:
                     "in by USB. Connect it over Wi-Fi first")
         if job == "install" and not whole and not expect.get("serial"):
             return ("The Hub does not know which board this gateway is yet. Connect it over Wi-Fi first, or tick New board "
-                    "for a board that has never run S²I")
+                    "for a board that has never run FallSentry")
         if job == "recover" and not expect.get("jlink"):
             return ("The Hub has never seen this gateway on USB, so it cannot tell its bootloader from another board's. "
                     "Open its Wi-Fi panel once while it runs and is plugged in")
@@ -695,7 +695,7 @@ class Workshop:
         if failed is not None:
             raise failed
         raise ValueError("None of the boards plugged in by USB says it is this gateway. Plug it in while it runs, "
-                         "or tick New board for a board that has never run S²I")
+                         "or tick New board for a board that has never run FallSentry")
 
     def _ask_board(self, board):
         """What the board on this J-Link says it is over its USB shell, {"serial", "jlink"}, or None when nothing there
@@ -742,12 +742,12 @@ class Workshop:
         if said and said.get("serial"):
             if same(said["serial"], expect.get("serial")):
                 return
-            raise ValueError("The board plugged in is running S²I as another gateway. New board is for a board that is not; "
+            raise ValueError("The board plugged in is running FallSentry as another gateway. New board is for a board that is not; "
                              "to set up this one, connect it over Wi-Fi first" if whole else
                              "The board plugged in is not this gateway. Plug this gateway in by USB")
         if not whole:
             raise ValueError("The board plugged in did not say which gateway it is. Plug this gateway in by USB while it runs, "
-                             "or tick New board for a board that has never run S²I")
+                             "or tick New board for a board that has never run FallSentry")
 
     def known_jlinks(self):
         """The gateways the Hub has seen on USB (boards.py's records), set by the Hub."""

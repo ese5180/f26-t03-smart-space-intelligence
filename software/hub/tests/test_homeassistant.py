@@ -717,7 +717,7 @@ class BrokerTrouble(Bridge):
         client.on_connect_fail(client, None)
         status = self.bridge.status(self.now)
         self.assertEqual(status["tone"], "bad")
-        self.assertEqual(status["words"], "Cannot reach broker.test. S²I keeps trying, and the room carries on working here.")
+        self.assertEqual(status["words"], "Cannot reach broker.test. FallSentry keeps trying, and the room carries on working here.")
         self.assertEqual(client.log, [])
 
     async def test_a_port_that_takes_the_connection_and_drops_it_is_said_plainly(self):

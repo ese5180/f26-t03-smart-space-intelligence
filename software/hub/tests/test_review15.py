@@ -732,8 +732,8 @@ class StaffToldAsItIs(unittest.IsolatedAsyncioTestCase):
                 hub.update_settings(change)
                 for _ in range(5):
                     await asyncio.sleep(0)
-            self.assertEqual(told, [f"S2I stopped watching {room} for falls", f"S2I is still not watching {room}",
-                                    f"S2I is watching {room} for falls again"])
+            self.assertEqual(told, [f"FallSentry stopped watching {room} for falls", f"FallSentry is still not watching {room}",
+                                    f"FallSentry is watching {room} for falls again"])
             for task in list(hub.tasks):
                 task.cancel()
 
@@ -754,7 +754,7 @@ class NotWatchingYet(unittest.IsolatedAsyncioTestCase):
                 hub.update_settings(change)
                 for _ in range(5):
                     await asyncio.sleep(0)
-            self.assertEqual(told, [f"S2I stopped watching {room} for falls", f"S2I is not watching {room} yet"])
+            self.assertEqual(told, [f"FallSentry stopped watching {room} for falls", f"FallSentry is not watching {room} yet"])
             for task in list(hub.tasks):
                 task.cancel()
 
@@ -807,10 +807,10 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.state.reporting(self.wall_ms()))
         await self.switch({"privacy": {"paused": True}})
         await self.switch({"privacy": {"paused": False}})
-        self.assertEqual(self.told, [f"S2I stopped watching {self.room} for falls", f"S2I is not watching {self.room} yet"])
+        self.assertEqual(self.told, [f"FallSentry stopped watching {self.room} for falls", f"FallSentry is not watching {self.room} yet"])
         self.frame()   # the first frame since
         await self.settle()
-        self.assertEqual(self.told[2:], [f"S2I is watching {self.room} for falls again"])
+        self.assertEqual(self.told[2:], [f"FallSentry is watching {self.room} for falls again"])
         self.frame()
         await self.settle()
         self.assertEqual(len(self.told), 3, "told once")
@@ -821,17 +821,17 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         await self.switch({"care": {"enabled": True}})
         await asyncio.sleep(.05)
         await self.settle()
-        self.assertEqual(self.told[-1], f"S2I is not watching {self.room} yet")
+        self.assertEqual(self.told[-1], f"FallSentry is not watching {self.room} yet")
         self.frame()
         await self.settle()
-        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+        self.assertEqual(self.told[-1], f"FallSentry is watching {self.room} for falls again")
 
     async def test_the_gateway_away_stays_not_watching(self):
         await self.switch({"privacy": {"paused": True}})
         await self.switch({"privacy": {"paused": False}})
         await asyncio.sleep(.05)
         await self.settle()
-        self.assertEqual(self.told, [f"S2I stopped watching {self.room} for falls", f"S2I is not watching {self.room} yet"])
+        self.assertEqual(self.told, [f"FallSentry stopped watching {self.room} for falls", f"FallSentry is not watching {self.room} yet"])
 
     async def test_paused_again_while_waiting_says_nothing_of_watching(self):
         self.frame()
@@ -840,8 +840,8 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         await self.switch({"privacy": {"paused": True}})
         self.frame()
         await self.settle()
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
-        self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told)
+        self.assertEqual(self.told[-1], f"FallSentry stopped watching {self.room} for falls")
 
     async def test_paused_again_after_the_new_frame_before_it_is_told(self):
         """Review 21A: the first frame queued "watching again", and paused before it went, it went all the same."""
@@ -851,8 +851,8 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.frame()                                                  # queues the telling
         self.hub.update_settings({"privacy": {"paused": True}})      # before it runs
         await self.settle()
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
-        self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told)
+        self.assertEqual(self.told[-1], f"FallSentry stopped watching {self.room} for falls")
 
     async def test_switches_in_a_row_tell_only_what_is_still_so(self):
         self.frame()
@@ -860,8 +860,8 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
             self.hub.update_settings({"privacy": {"paused": paused}})
         await self.settle()
         self.assertFalse(self.hub.watch_back_pending, "nothing waited for with sensing paused")
-        self.assertNotIn(f"S2I is not watching {self.room} yet", self.told)
-        self.assertEqual(self.told[-1], f"S2I stopped watching {self.room} for falls")
+        self.assertNotIn(f"FallSentry is not watching {self.room} yet", self.told)
+        self.assertEqual(self.told[-1], f"FallSentry stopped watching {self.room} for falls")
 
     async def test_s2i_switched_off_before_its_on_is_told(self):
         self.frame()
@@ -869,7 +869,7 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         self.hub.update_settings({"system": {"on": True}})
         self.hub.update_settings({"system": {"on": False}})
         await self.settle()
-        self.assertFalse(any(title.startswith("S2I is on") for title in self.told))
+        self.assertFalse(any(title.startswith("FallSentry is on") for title in self.told))
         self.assertFalse(self.hub.watch_back_pending)
 
     async def test_a_frame_let_go_by_the_next_ones_tracks_is_from_before(self):
@@ -897,13 +897,13 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         tracks(2)                                           # waits for its cloud
         await self.switch({"privacy": {"paused": True}})
         await self.switch({"privacy": {"paused": False}})
-        self.assertEqual(self.told[-1], f"S2I is not watching {self.room} yet")
+        self.assertEqual(self.told[-1], f"FallSentry is not watching {self.room} yet")
         tracks(3)                                           # lets frame 2 go, and waits for its own cloud
         await self.settle()
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told, "frame 2 came before")
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told, "frame 2 came before")
         cloud(3)                                            # frame 3 itself
         await self.settle()
-        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+        self.assertEqual(self.told[-1], f"FallSentry is watching {self.room} for falls again")
 
     async def test_a_tracks_packet_sent_again_is_no_new_frame(self):
         """Review 24A: frame 2's tracks held before the pause, the same sent again after it: the frame let go
@@ -932,31 +932,31 @@ class WatchingAgainOnANewFrame(unittest.IsolatedAsyncioTestCase):
         await self.switch({"privacy": {"paused": False}})
         tracks(2, 4)                                        # the same packet again: frame 2 let go, from before
         await self.settle()
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told)
         cloud(2, 5)                                         # its cloud: a repeat, taken for nothing
         await self.settle()
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told)
         tracks(2, 7)                                        # the radar's frame number again, a new packet
         await self.settle()
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told, "still waiting for its cloud")
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told, "still waiting for its cloud")
         cloud(2, 8)
         await self.settle()
-        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+        self.assertEqual(self.told[-1], f"FallSentry is watching {self.room} for falls again")
 
     async def test_s2i_switched_on_waits_for_a_frame_too(self):
         self.frame()
         await self.switch({"system": {"on": False}})
         await self.switch({"system": {"on": True}})
-        self.assertEqual(self.told[-1], f"S2I is on, but not watching {self.room} yet")
+        self.assertEqual(self.told[-1], f"FallSentry is on, but not watching {self.room} yet")
         self.frame()
         await self.settle()
-        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+        self.assertEqual(self.told[-1], f"FallSentry is watching {self.room} for falls again")
 
     async def test_s2i_switched_on_with_watching_for_falls_off_says_so(self):
         await self.switch({"care": {"enabled": False}})
         await self.switch({"system": {"on": False}})
         await self.switch({"system": {"on": True}})
-        self.assertEqual(self.told[-1], f"S2I is on, but not watching {self.room}")
+        self.assertEqual(self.told[-1], f"FallSentry is on, but not watching {self.room}")
 
 
 
@@ -1011,14 +1011,14 @@ class HeldFramesAreFromBefore(unittest.IsolatedAsyncioTestCase):
         for paused in (True, False):
             self.hub.update_settings({"privacy": {"paused": paused}})
             await self.settle()
-        self.assertEqual(self.told, [f"S2I stopped watching {self.room} for falls", f"S2I is not watching {self.room} yet"])
+        self.assertEqual(self.told, [f"FallSentry stopped watching {self.room} for falls", f"FallSentry is not watching {self.room} yet"])
         self.hub.on_packet("gw-1", identity(2, "GW-A"))      # it says: what was held goes
         await self.settle()
         self.assertIsNotNone(self.state.frame, "the held frame was taken up")
-        self.assertNotIn(f"S2I is watching {self.room} for falls again", self.told)
+        self.assertNotIn(f"FallSentry is watching {self.room} for falls again", self.told)
         self.frame(3)                                        # one that came since
         await self.settle()
-        self.assertEqual(self.told[-1], f"S2I is watching {self.room} for falls again")
+        self.assertEqual(self.told[-1], f"FallSentry is watching {self.room} for falls again")
 
 
 def protocol_targets():
@@ -2463,7 +2463,7 @@ class PagesKeptRight(unittest.TestCase):
     def test_the_voice_page_leaves_no_poll_running(self):
         """Review C5-18, B-128: Voice left before its answers came went on asking every second; opened twice, twice."""
         self.assertEqual(run_js("voice_poll.js", "voice-page.js"), {"left_early": 0, "opened_twice": 1, "closed": 0,
-                         "unread": {"read_it": False, "live": 0, "said": "S²I Hub is not responding. Try again in a moment."}})
+                         "unread": {"read_it": False, "live": 0, "said": "FallSentry Hub is not responding. Try again in a moment."}})
 
     def test_the_boards_list_puts_last_seen_in_place(self):
         """Review C5-19, B-129: every IDENTITY, 10 s apart, made the boards list again, the focus and a click lost."""
@@ -2486,7 +2486,7 @@ class PageFilesFresh(unittest.TestCase):
             self.skipTest("no Node here (nor VS Code to borrow it from)")
         said = run_js("room_open.js", "room-page.js")
         self.assertEqual(said["refused"], {"read_it": False, "shown": "saved", "kept": "saved",
-                                           "note": "The room could not be read from S²I Hub. Try again in a moment."})
+                                           "note": "The room could not be read from FallSentry Hub. Try again in a moment."})
         self.assertEqual(said["crossed"], {"shown": "new", "kept": "new"})
         self.assertEqual(said["stale_failure"], {"later": True, "earlier": None}, "stale, it says nothing (review P2C)")
         self.assertEqual(said["left"], {"read_it": None, "shown": 0, "staged": 0},

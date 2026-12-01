@@ -225,7 +225,7 @@ def usb_shell(port=None, expect=None, jlink=None):
         import serial
         from serial.tools import list_ports
     except ImportError as missing:
-        raise WifiError("A part of S²I Hub is missing. Run install.ps1 again") from missing
+        raise WifiError("A part of FallSentry Hub is missing. Run install.ps1 again") from missing
 
     found = [p for p in list_ports.comports() if p.vid == SEGGER_VID]
     jlinks = sorted({getattr(p, "serial_number", None) or "" for p in found})

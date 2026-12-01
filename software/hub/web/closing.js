@@ -4,7 +4,7 @@
 // assistant for a while is the rail's On switch (power.js), which keeps the Hub.
 const $ = (id) => document.getElementById(id);
 const GIVE_UP_MS = 45_000;   // stop.ps1 waits 20 s for the Hub and then stops it outright: it is over well before this
-const AGAIN = 'To open S²I again, use S2I Hub on the desktop.';
+const AGAIN = 'To open FallSentry again, use its icon on the desktop.';
 const LOOK_AGAIN_MS = 3000;   // once closed, how often the page looks whether the Hub is there again
 const LOOK_FOR_MS = 2500;     // and how long one look may take, its answer read to the end included
 
@@ -41,7 +41,7 @@ export class Closing {
 
   async close() {
     this.closing = true;
-    this.show('Closing S²I Hub', [], 'Stopping the speaker, darkening the light strip and unloading the language model.');
+    this.show('Closing FallSentry Hub', [], 'Stopping the speaker, darkening the light strip and unloading the language model.');
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.stuck(), GIVE_UP_MS);
     let reply;
@@ -94,19 +94,19 @@ export class Closing {
     this.stopLooking();
     this.closed = false;
     this.closing = false;
-    this.show('S²I Hub is running again', [], 'It was started again after it closed. Go back to see the room.', true);
+    this.show('FallSentry Hub is running again', [], 'It was started again after it closed. Go back to see the room.', true);
   }
 
   finished(said) {
     this.closed = true;
     clearTimeout(this.timer);
-    this.show('S²I Hub is closed', said, `You can close this window. ${AGAIN}`);
+    this.show('FallSentry Hub is closed', said, `You can close this window. ${AGAIN}`);
   }
 
   stuck(why) {
     if (this.closed) return;
     this.closing = false;
-    this.show('S²I Hub is still running', [], `${why ?? 'It did not close.'} Try again, or use Close S2I Hub on the desktop.`, true);
+    this.show('FallSentry Hub is still running', [], `${why ?? 'It did not close.'} Try again, or use its Close icon on the desktop.`, true);
   }
 
   // Back to the page, connected again if the connection went: hidden over a closed connection, the page stood still with

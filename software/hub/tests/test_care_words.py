@@ -168,14 +168,14 @@ class SettingsPutBack(unittest.TestCase):
                          "a save the Hub had after a read it answered first is kept over that read (review 33C)")
         self.assertEqual(said["counted_late"], {"shown": "Value from other tab", "field": "Value from other tab"},
                          "a save's answer older by the Hub's count than a read shown is not shown (review 32C)")
-        self.assertEqual(said["across_runs"], {"said": "Saved. S²I Hub started again meanwhile: reload the page to see the "
+        self.assertEqual(said["across_runs"], {"said": "Saved. FallSentry Hub started again meanwhile: reload the page to see the "
                                                         "settings as it has them now."},
                          "saved by a Hub started again, the read after failing: said so (review 34C, B-160)")
         self.assertEqual(said["across_runs_read"], {"said": "Saved.", "room": "New room"})
         self.assertEqual(said["across_runs_late_open"], {
-            "said": "Saved. S²I Hub started again meanwhile: reload the page to see the settings as it has them now.",
+            "said": "Saved. FallSentry Hub started again meanwhile: reload the page to see the settings as it has them now.",
             "then": "", "room": "New room"}, "kept through an older opening, gone once a read is taken (review P2O)")
-        self.assertEqual(said["unread"], {"read_it": False, "said": "S²I Hub is not responding. Try again in a moment.", "values": True},
+        self.assertEqual(said["unread"], {"read_it": False, "said": "FallSentry Hub is not responding. Try again in a moment.", "values": True},
                          "opened while the Hub does not answer: said, and nothing filled (review C5-13, B-082)")
         for reread in ("fails", "answers"):
             self.assertEqual(said[f"late_{reread}"], {"shown": "Value from other tab", "field": "Value from other tab"},
@@ -195,12 +195,12 @@ class ClosingBack(unittest.TestCase):
                               text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-600:])
         looks, first, after, other, hanging = json.loads(done.stdout)
-        self.assertEqual(hanging, {"hanging": {"asked_while_hanging": 1, "title": "S²I Hub is running again"}},
+        self.assertEqual(hanging, {"hanging": {"asked_while_hanging": 1, "title": "FallSentry Hub is running again"}},
                          "a look whose answer never ends is given up, and the next one goes (review 23C)")
         self.assertEqual(looks, {"looks_in_the_air": 1}, "one look at a time")
-        self.assertEqual((first["after_first"], first["title"]), ("shown", "S²I Hub is running again"))
+        self.assertEqual((first["after_first"], first["title"]), ("shown", "FallSentry Hub is running again"))
         self.assertEqual(after, {"after_back": "hidden"})
-        self.assertEqual(other, {"other_program": "S²I Hub is closed"},
+        self.assertEqual(other, {"other_program": "FallSentry Hub is closed"},
                          "another program answering 200 is not the Hub back (review 22C)")
 
 

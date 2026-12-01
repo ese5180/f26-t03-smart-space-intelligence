@@ -113,7 +113,7 @@ const moment = (ms) => `${day(ms)}, ${time(ms).slice(0, 5)}`;
 const areaCount = (count) => `${count} ${count === 1 ? 'area' : 'areas'}`;
 
 const ALERT_TEXT = {
-  gateway_lost: (a) => a.never_heard ? `The gateway has not been heard from since S²I Hub started ${duration(a.silent_ms)} ago, so this room is not being watched. Check its power and Wi-Fi.` : `The gateway has been quiet for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
+  gateway_lost: (a) => a.never_heard ? `The gateway has not been heard from since FallSentry Hub started ${duration(a.silent_ms)} ago, so this room is not being watched. Check its power and Wi-Fi.` : `The gateway has been quiet for ${duration(a.silent_ms)}. Check its power and Wi-Fi.`,
   gateway_flapping: (a) => `The gateway lost its connection ${a.losses} times in a minute. Press RESET on the gateway, then check its Wi-Fi if it keeps happening.`,
   radar_stale: () => 'The radar has gone quiet. Areas say Not sure until it is back.',
   radar_down: () => 'The radar is not connected. Check that its radio board has power.',
@@ -162,7 +162,7 @@ const TIMELINE_TEXT = {
   'care.said_fine': (d) => (d.stage === 'alert' ? 'They said they are fine but are still down. Staff were told again' : 'They said they are fine but are still down. Still watching'),
   'care.called_again': () => 'Someone asked for help again',
   'alert.told_again': (d) => `Still nobody has said they looked. Alarm raised again (${d.times} times, ${d.open_min} min)`,
-  'settings.safety': (d) => d.what === 'system' ? `S²I switched ${d.on ? 'on' : 'off'}` : `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound', voice: 'The voice assistant'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
+  'settings.safety': (d) => d.what === 'system' ? `FallSentry switched ${d.on ? 'on' : 'off'}` : `${{care: 'Fall alerts', rest: 'The bed and sofa rules', sensing: 'Sensing', alarm_light: 'The alarm light', siren: 'The alarm sound', voice: 'The voice assistant'}[d.what] ?? d.what} ${d.what === 'sensing' ? (d.on ? 'carried on' : 'paused') : `turned ${d.on ? 'on' : 'off'}`}`,
   flag: (d) => `Marked as wrong on the body view${d.what ? `: ${d.what}` : ''}`,
   'care.unknown': () => 'Can no longer see the room, so the concern is unresolved',
   'service.light': (d) => (d.on ? `Night path on at ${d.brightness}%${d.reason ? `: someone ${d.reason}` : ''}` : 'Night path off'),
@@ -316,7 +316,7 @@ const SAVE_ASKS = 3;        // a save refused for a newer layout is asked about 
 const BEGUN_UNREAD = -1;    // draftFrom for a draft begun before any saved areas were read
 const BEGUN_BEFORE_READ = 'These changes were begun before the saved areas were read. Saving them replaces the saved areas.';
 const STILL_READING = 'The saved areas are still being read. Try again in a moment.';
-const NOT_ANSWERING = 'S²I Hub is not responding. Try again in a moment.';
+const NOT_ANSWERING = 'FallSentry Hub is not responding. Try again in a moment.';
 let pageUpdated = false;    // and the Hub serves another now
 const EVENTS_PAGE = 200;
 let history = [];
@@ -646,7 +646,7 @@ function allGood(g) {
 // One sentence about the room and one about the system, in words a guest would use.
 function sentence(g) {
   const healthy = allGood(g);
-  if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'S²I Hub is not responding.', tone: 'bad'};
+  if (hubLostMs !== null) return {line: 'Can\'t see the room right now', note: 'FallSentry Hub is not responding.', tone: 'bad'};
   // A drill's result, once it is over, does not stand over a concern: the headline went on saying "Every area was
   // seen" while the card said someone may need help (review of 11/23, B-078)
   const concern = g?.care && ['check', 'alert'].includes(g.care.stage);
@@ -654,7 +654,7 @@ function sentence(g) {
   if (g?.kind === 'gateway' && g.nodes?.radar && !g.nodes.radar.certified) {
     return {line: 'The radar node is not certified', note: `${g.nodes.radar.name} is connected, and nothing it sends is used. If it is yours, certify it in Devices, Boards.`, tone: 'warn'};
   }
-  if (hub?.safety?.system === false) return {line: 'S²I is switched off', note: 'The radar, the light strip and the voice assistant have stopped. Switch it on at the bottom of the left-hand bar.', tone: 'wait'};
+  if (hub?.safety?.system === false) return {line: 'FallSentry is switched off', note: 'The radar, the light strip and the voice assistant have stopped. Switch it on at the bottom of the left-hand bar.', tone: 'wait'};
   if (hub?.paused) return {line: 'Sensing is paused', note: 'Turn it back on in Settings.', tone: 'wait'};
   if (g?.care?.stage === 'remind') return {line: 'Time to move about', note: 'See the card below.', tone: 'wait'};
   if (g?.care) return {line: g.care.stage === 'alert' ? 'Someone may need help' : 'Is everyone OK?', note: 'See the card below.', tone: g.care.stage === 'alert' ? 'bad' : 'warn'};
@@ -1047,7 +1047,7 @@ function renderReady() {
   const staff = hub?.staff;
   const items = [
     ['Fall alerts are on', safety.system !== false && safety.care !== false && safety.sensing !== false,
-      safety.system === false ? 'S²I is switched off.' : safety.sensing === false ? 'Sensing is paused.' : 'Turned off in Settings.'],
+      safety.system === false ? 'FallSentry is switched off.' : safety.sensing === false ? 'Sensing is paused.' : 'Turned off in Settings.'],
     ['The radar sees the room', g?.connected && g.radar?.state === 'online' && g.nodes?.radar?.certified !== false,
       !g ? 'No real gateway is set up.' : !g.connected ? 'The gateway is not connected.'
         : g.nodes?.radar?.certified === false ? 'The radar node is not certified (Devices, Boards).' : 'The radar is not reporting.'],
@@ -1203,12 +1203,12 @@ async function acknowledge(gateway) {
       body: JSON.stringify({gateway, by: checkedBy()}), signal: giveUp.signal});
     if (!reply.ok) {
       const detail = (await reply.json().catch(() => null))?.detail;
-      toast(`Not recorded: ${typeof detail === 'string' ? detail : 'S²I Hub did not take it'}. Press They are OK again.`);
+      toast(`Not recorded: ${typeof detail === 'string' ? detail : 'FallSentry Hub did not take it'}. Press They are OK again.`);
     }
   } catch {
     toast(giveUp.signal.aborted
-      ? 'S²I Hub has not answered, so it is not known whether this was recorded. If the concern is still shown, press They are OK again.'
-      : 'Not recorded: S²I Hub is not answering. Press They are OK again, or go and look.');
+      ? 'FallSentry Hub has not answered, so it is not known whether this was recorded. If the concern is still shown, press They are OK again.'
+      : 'Not recorded: FallSentry Hub is not answering. Press They are OK again, or go and look.');
   } finally {
     clearTimeout(timer);
     acknowledging = false;
@@ -1334,7 +1334,7 @@ function renderCareBar() {
   bar.hidden = !others.length;
   const worst = concerns[0];
   const last = hubLostMs !== null ? 'Last heard: ' : '';   // the tab too says it is out of date (review 18A)
-  document.title = !worst ? 'S²I Hub' : worst.g.care.stage === 'alert' ? `${last}Someone may need help · S²I Hub` : `${last}Is everyone OK? · S²I Hub`;
+  document.title = !worst ? 'FallSentry Hub' : worst.g.care.stage === 'alert' ? `${last}Someone may need help · FallSentry Hub` : `${last}Is everyone OK? · FallSentry Hub`;
   if (!others.length) return;
   const {g, name} = others[0];
   const words = careWords(g.care, g);
@@ -1785,7 +1785,7 @@ function deviceDetail(g) {
           ['Microphone', node?.mic_ok == null ? 'Not sure' : node.mic_ok ? 'On' : 'Not working'], ['Volume', node?.volume == null ? 'Not sure' : `${node.volume}%`],
           ['Sound gaps', known(node?.underruns)]]};
     }
-    default: return {title: 'This computer', kind: 'S²I Hub', note: 'Records everything and works out the areas. Room positions stay on this computer.', rows: [['Messages', gw?.packets ?? 'Not sure'], ['Gaps', gw?.gaps ?? 'Not sure'],
+    default: return {title: 'This computer', kind: 'FallSentry Hub', note: 'Records everything and works out the areas. Room positions stay on this computer.', rows: [['Messages', gw?.packets ?? 'Not sure'], ['Gaps', gw?.gaps ?? 'Not sure'],
       ['Repeats', gw?.duplicates ?? 'Not sure'], ['Rejected', gw?.invalid ?? 'Not sure'], ['Queue drops', known(health.queue_drops)], ['Wi-Fi errors', known(health.wifi_errors)]]};
   }
 }
@@ -1940,11 +1940,11 @@ async function answerRecordingsDue(action) {
     const reply = await fetch('/api/recordings/due', {method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({action, token: due.token, stop_asking: $('recordings-due-stop').checked})});
     if (reply.status === 409) toast('The old recordings changed since they were shown. Look again in a moment.');
-    else if (!reply.ok) toast('S²I Hub did not take that. Try again in a moment.');
+    else if (!reply.ok) toast('FallSentry Hub did not take that. Try again in a moment.');
     else if (action === 'delete') toast(`${(await reply.json()).deleted} old recordings deleted.`);
     else toast('Every recording is kept from now on.');
   } catch {
-    toast('S²I Hub is not responding. Try again in a moment.');
+    toast('FallSentry Hub is not responding. Try again in a moment.');
   } finally {
     answeringDue = false;
   }
@@ -2172,7 +2172,7 @@ let alertRows = [];
 function clearAlerts() {
   alertRows = [];
   $('alert-rows').replaceChildren();
-  $('alerts-sum').textContent = 'Each time S²I asked after someone or raised the alarm, and how fast someone answered.';
+  $('alerts-sum').textContent = 'Each time FallSentry asked after someone or raised the alarm, and how fast someone answered.';
   $('alerts-empty').hidden = true;
   $('alerts-csv').disabled = true;
 }
@@ -2209,7 +2209,7 @@ async function loadAlerts() {
   alertRows = concerns.map(concernRow);
   const alarms = concerns.filter((c) => c.alarm_ms != null);
   const answered = alarms.filter((c) => c.end_ms != null).map((c) => (c.end_ms - c.alarm_ms) / 1000).sort((a, b) => a - b);
-  $('alerts-sum').textContent = !concerns.length ? 'Each time S²I asked after someone or raised the alarm, and how fast someone answered.'
+  $('alerts-sum').textContent = !concerns.length ? 'Each time FallSentry asked after someone or raised the alarm, and how fast someone answered.'
     : `${concerns.length} check-in${concerns.length === 1 ? '' : 's'}, ${alarms.length} of them an alarm.${answered.length ? ` Half of the alarms were answered within ${span(Math.round(answered[Math.floor((answered.length - 1) / 2)]))}, the slowest in ${span(Math.round(answered.at(-1)))}.` : ''}`;
   $('alerts-empty').hidden = concerns.length > 0;
   $('alerts-csv').disabled = !concerns.length;
@@ -2298,8 +2298,8 @@ async function runChecks() {
 function staleWords(g) {
   if (hubLostMs === null) return '';
   // going to look is for a live room only: a recording's or practice's alarm is no one's (review 18A)
-  return g?.kind === 'gateway' ? ' This is the last the page heard before S²I Hub stopped updating it; '
-    + 'if someone may need help, please still go and look.' : ' S²I Hub has stopped updating this page.';
+  return g?.kind === 'gateway' ? ' This is the last the page heard before FallSentry Hub stopped updating it; '
+    + 'if someone may need help, please still go and look.' : ' FallSentry Hub has stopped updating this page.';
 }
 
 function hubGone(stalled = false) {
@@ -2316,9 +2316,9 @@ function hubGone(stalled = false) {
   banner.hidden = false;
   const waited = performance.now() - hubLostMs < HUB_PATIENCE_MS;
   banner.textContent = stalled
-    ? (waited ? 'S²I Hub has stopped sending the room’s state. What is shown may be out of date.'
-      : 'S²I Hub has stopped sending the room’s state, so this page cannot show what is going on. Close S²I Hub and open it again.')
-    : (waited ? 'Reconnecting to S²I Hub.' : 'S²I Hub has stopped. Close this window and open S²I Hub again.');
+    ? (waited ? 'FallSentry Hub has stopped sending the room’s state. What is shown may be out of date.'
+      : 'FallSentry Hub has stopped sending the room’s state, so this page cannot show what is going on. Close FallSentry Hub and open it again.')
+    : (waited ? 'Reconnecting to FallSentry Hub.' : 'FallSentry Hub has stopped. Close this window and open FallSentry Hub again.');
   render();
 }
 
@@ -2481,7 +2481,7 @@ function connect() {
       // next changed, not under what is being done here (review C5-22, B-132)
       if (message.web && webBuild && message.web !== webBuild && !pageUpdated) {
         pageUpdated = true;
-        toast('S²I Hub was updated. The page will load the new version when you next change pages.', 10_000);
+        toast('FallSentry Hub was updated. The page will load the new version when you next change pages.', 10_000);
       }
       webBuild ??= message.web;
       layoutHeard(message.room?.version);
@@ -2636,7 +2636,7 @@ async function saveZones(request, note) {
     const detail = body?.detail;
     $('zone-status').textContent = Array.isArray(detail) ? detail[0].msg.replace(/^Value error, /, '') : detail ?? 'That layout could not be saved.';
   } catch {
-    $('zone-status').textContent = 'S²I Hub is not responding. Try again in a moment.';
+    $('zone-status').textContent = 'FallSentry Hub is not responding. Try again in a moment.';
   }
 }
 

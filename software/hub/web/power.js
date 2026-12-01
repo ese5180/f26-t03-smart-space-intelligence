@@ -17,7 +17,7 @@ export class Power {
     if (!safety || this.busy) return;
     this.on = safety.system !== false;
     $('power').setAttribute('aria-pressed', String(this.on));
-    $('power').setAttribute('aria-label', this.on ? 'S²I is on. Switch it off' : 'S²I is off. Switch it on');
+    $('power').setAttribute('aria-label', this.on ? 'FallSentry is on. Switch it off' : 'FallSentry is off. Switch it on');
     $('power-label').textContent = this.on ? 'On' : 'Off';
   }
 
@@ -25,8 +25,8 @@ export class Power {
     const on = !this.on;
     if (!on) {
       const warn = this.needsHelp() ? 'Someone may need help right now: switching off ends the check-in and the alarm. ' : '';
-      const sure = await ask({title: 'Switch S²I off?', ok: 'Switch off', keep: 'Keep it on',
-        body: `${warn}The radar stops being read, the light strip goes dark and the voice assistant stops, which frees the graphics card. Nobody is checked on or told about a fall until S²I is switched on again.`});
+      const sure = await ask({title: 'Switch FallSentry off?', ok: 'Switch off', keep: 'Keep it on',
+        body: `${warn}The radar stops being read, the light strip goes dark and the voice assistant stops, which frees the graphics card. Nobody is checked on or told about a fall until FallSentry is switched on again.`});
       if (!sure) return;
     }
     this.busy = true;

@@ -66,7 +66,7 @@ def new_board_words(jlink, name=None, this=False):
     this room's gateway (review of P3BW: the words said only "the board on the USB cable")."""
     which = f"the board on J-Link {jlink}" + (f", {name}, this room's gateway" if this else "")
     return (f"New board writes a new bootloader, radio software and software to {which}. Its Wi-Fi networks stay. "
-            "Only for a board that has never run S²I, or to give this room's gateway a new bootloader. Go ahead?")
+            "Only for a board that has never run FallSentry, or to give this room's gateway a new bootloader. Go ahead?")
 RADAR_ACK_MS = 2000          # a RADAR_STATE this long after the switch was sent is not its answer, but news
 RADAR_SETTLE_MS = 1000       # the radar node's counts from this long after the switch on say what the radar does
 RADAR_STOP_WAIT_MS = 30_000  # still counting this long after the switch, it is running whatever was asked
@@ -94,7 +94,7 @@ AUTO = "auto"
 SKIP_NOTE_MS = 10 * 60_000   # a gateway found that is not this room's is noted in History this often at most
 HISTORY_KINDS = ("gateway.version", "gateway.confirmed", "gateway.updated", "gateway.went_back", "gateway.restart_done")
 # Once closing has begun nothing new may start writing to a gateway: closing then stopped it half way (review R2, CX-031)
-CLOSING = "S²I Hub is closing. Open it again to do this"
+CLOSING = "FallSentry Hub is closing. Open it again to do this"
 
 
 from . import clock  # noqa: E402
@@ -1574,7 +1574,7 @@ class Hub:
     def test_notification(self):
         state = next(iter(self.states.values()), None)
         if state:
-            self._deliver(state, "S2I test", f"This is a test from {self.settings['room_name']}.", False)
+            self._deliver(state, "FallSentry test", f"This is a test from {self.settings['room_name']}.", False)
 
     def _publish(self, message):
         for queue in self.subscribers:
@@ -1919,23 +1919,23 @@ class Hub:
         if on and not self._still_the_switch(cycle):
             return   # switched again since: that switch tells its own
         if on and care and sensing and self._room_observed(wall_ms()):
-            await self._tell_staff(f"S2I is watching {room} again", f"S2I was switched on, so it is watching {room} for falls again.")
+            await self._tell_staff(f"FallSentry is watching {room} again", f"FallSentry was switched on, so it is watching {room} for falls again.")
         elif on and care and sensing:
             # nothing from the room since: told so, and told again once it comes (review 20B)
             self.watch_back_pending = True
-            await self._tell_staff(f"S2I is on, but not watching {room} yet",
-                                   f"S2I was switched on, but nothing has come from the room's gateway and radar since, "
+            await self._tell_staff(f"FallSentry is on, but not watching {room} yet",
+                                   f"FallSentry was switched on, but nothing has come from the room's gateway and radar since, "
                                    f"so it is not watching {room} yet. Staff are told once it is. Check the gateway if "
                                    f"this lasts.")
         elif on:
             why = "watching for falls is switched off" if not care else "sensing is paused"
-            await self._tell_staff(f"S2I is on, but not watching {room}",
-                                   f"S2I was switched on, but {why} in its Settings, so it is not watching {room} for "
+            await self._tell_staff(f"FallSentry is on, but not watching {room}",
+                                   f"FallSentry was switched on, but {why} in its Settings, so it is not watching {room} for "
                                    f"falls. Switch it on there to start.")
         else:
-            await self._tell_staff(f"S2I stopped watching {room}",
-                                   f"S2I was switched off on its computer, so it is no longer watching {room} for falls. "
-                                   f"Switch it on in S2I Hub to start again.")
+            await self._tell_staff(f"FallSentry stopped watching {room}",
+                                   f"FallSentry was switched off on its computer, so it is no longer watching {room} for falls. "
+                                   f"Switch it on in FallSentry Hub to start again.")
 
     @staticmethod
     def _loop_running():
@@ -1965,8 +1965,8 @@ class Hub:
             self.watch_back_pending = True   # gone again before it was told: the next frame tells it
             return
         room = self.settings["room_name"]
-        await self._tell_staff(f"S2I is watching {room} for falls again",
-                               f"Frames are coming from {room}'s gateway and radar, so S2I is watching {room} for falls "
+        await self._tell_staff(f"FallSentry is watching {room} for falls again",
+                               f"Frames are coming from {room}'s gateway and radar, so FallSentry is watching {room} for falls "
                                f"again.")
 
     async def _care_switched(self, care, sensing, was_watching, cycle=None):
@@ -1980,25 +1980,25 @@ class Hub:
             # switched on, and nothing yet comes from the room: not "watching again" with its gateway still away
             # (review 19A), nor on a frame from before (20B); told again once it comes
             self.watch_back_pending = True
-            await self._tell_staff(f"S2I is not watching {room} yet",
-                                   f"Watching for falls and sensing are on in S2I Hub, but nothing is coming from the "
+            await self._tell_staff(f"FallSentry is not watching {room} yet",
+                                   f"Watching for falls and sensing are on in FallSentry Hub, but nothing is coming from the "
                                    f"room's gateway and radar yet, so it is not watching {room}. Check the gateway.")
         elif care and sensing:
-            await self._tell_staff(f"S2I is watching {room} for falls again",
-                                   f"Watching for falls and sensing are both on in S2I Hub, so it is watching {room} again.")
+            await self._tell_staff(f"FallSentry is watching {room} for falls again",
+                                   f"Watching for falls and sensing are both on in FallSentry Hub, so it is watching {room} again.")
         elif not was_watching and care:
-            await self._tell_staff(f"S2I is still not watching {room}",
-                                   f"Watching for falls was switched on in S2I Hub, but sensing is paused, so it is still "
+            await self._tell_staff(f"FallSentry is still not watching {room}",
+                                   f"Watching for falls was switched on in FallSentry Hub, but sensing is paused, so it is still "
                                    f"not watching {room}. Turn sensing back on in Settings to start.")
         elif not was_watching:
             return   # it was not watching, and is not: what changed says nothing new
         elif not care:
-            await self._tell_staff(f"S2I stopped watching {room} for falls",
-                                   f"Watching for falls was switched off in S2I Hub's settings, so nobody is told if "
+            await self._tell_staff(f"FallSentry stopped watching {room} for falls",
+                                   f"Watching for falls was switched off in FallSentry Hub's settings, so nobody is told if "
                                    f"someone in {room} falls. Switch it on in Settings to start again.")
         else:
-            await self._tell_staff(f"S2I stopped watching {room} for falls",
-                                   f"Sensing was paused in S2I Hub, so it is not watching {room} for falls. Turn sensing "
+            await self._tell_staff(f"FallSentry stopped watching {room} for falls",
+                                   f"Sensing was paused in FallSentry Hub, so it is not watching {room} for falls. Turn sensing "
                                    f"back on in Settings to start again.")
 
     def spoken(self, gateway_id, answer):
@@ -2124,8 +2124,8 @@ class Hub:
         if not system_on(self.settings):
             return   # they were told when it was switched off
         room = self.settings["room_name"]
-        await self._tell_staff(f"S2I stopped watching {room}", f"S2I was closed on its computer, so it is no longer watching "
-                                                                f"{room} for falls. Open S2I Hub to start again.")
+        await self._tell_staff(f"FallSentry stopped watching {room}", f"FallSentry was closed on its computer, so it is no longer watching "
+                                                                f"{room} for falls. Open FallSentry Hub to start again.")
 
     async def _when_listening(self):
         """Once this Hub has its port, and only then, it is the one running: its heartbeat starts, hub.started is kept,
@@ -2143,9 +2143,9 @@ class Hub:
             await self._tell_staff_unclean(detail, now)
         if self.history_lost is not None:
             self.timeline.add("hub", "hub.history_lost", self.history_lost, now, persist=True)
-            await self._tell_staff(f"S2I History reset in {self.settings['room_name']}",
-                                   f"S2I could not read its History and started a new one, so earlier events are not "
-                                   f"shown. The old file was kept as {self.history_lost['kept']}. S2I is watching as usual.")
+            await self._tell_staff(f"FallSentry History reset in {self.settings['room_name']}",
+                                   f"FallSentry could not read its History and started a new one, so earlier events are not "
+                                   f"shown. The old file was kept as {self.history_lost['kept']}. FallSentry is watching as usual.")
 
     async def _tell_staff_unclean(self, detail, now):
         """The last Hub was ended without closing: staff hear for how long nobody was watching (B-010)."""
@@ -2155,7 +2155,7 @@ class Hub:
         room = self.settings["room_name"]
         since = datetime.fromtimestamp(last / 1000).strftime("%H:%M")
         minutes = max(1, round((now - last) / 60_000))
-        await self._tell_staff(f"S2I restarted in {room}", f"S2I stopped unexpectedly at about {since} and has started "
+        await self._tell_staff(f"FallSentry restarted in {room}", f"FallSentry stopped unexpectedly at about {since} and has started "
                                                            f"again. It was not watching {room} for about {minutes} min.")
 
     async def _tell_staff(self, title, body):
@@ -2324,7 +2324,7 @@ class Hub:
         if state.kind == "replay":
             return "A rehearsal needs the live room"
         if not system_on(self.settings):
-            return "S²I is switched off. Switch it on first"
+            return "FallSentry is switched off. Switch it on first"
         if self.settings["privacy"]["paused"]:
             return "Sensing is paused. Turn it back on in Settings"
         if not state.connected or not state.fps(now):
@@ -2790,7 +2790,7 @@ class Hub:
             checks.append({"name": name, "good": bool(good), "fix": "" if good else fix})
 
         real = [s for s in self.states.values() if s.kind == "gateway"]
-        check("A real gateway is set up", real, "This Hub was started for practice only. Open S²I Hub from its desktop icon")
+        check("A real gateway is set up", real, "This Hub was started for practice only. Open FallSentry Hub from its desktop icon")
         for state in real:
             snapshot = state.snapshot(now)
             check("Gateway connected", state.connected, "It can take a minute to find. If it does not appear, check its power and that it is on the same Wi-Fi as this computer")
@@ -2803,7 +2803,7 @@ class Hub:
         check("Radar height is set", self.rooms.height is not None, f"Nobody has entered it, so it is taken as {height} m. Measure from the floor to the radar and enter it in Settings, or standing and sitting will read wrongly")
         check("Space for recordings", shutil.disk_usage(self.config.data_dir.parent if not self.config.data_dir.exists() else self.config.data_dir).free >= MIN_FREE_BYTES,
               "Free up some disk space")
-        check("S²I is switched on", system_on(self.settings), "Switch it on at the bottom of the left-hand bar")
+        check("FallSentry is switched on", system_on(self.settings), "Switch it on at the bottom of the left-hand bar")
         check("Sensing is not paused", not self.settings["privacy"]["paused"], "Turn it back on in Settings")
         check("Keeping recordings", self.settings["privacy"]["record"], "Turn it on in Settings if you want a fallback recording")
         check("Recordings are being written", self.recorder.problem is None, f"{self.recorder.problem}. Free up some disk space")

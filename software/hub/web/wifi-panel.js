@@ -107,7 +107,7 @@ export class WifiPanel {
     }
     if (id !== this.sourceId || epoch !== this.epoch) return false;
     if (!listed) {
-      this.note('S²I Hub could not say which gateways are plugged in by USB. Open Devices again in a moment.');
+      this.note('FallSentry Hub could not say which gateways are plugged in by USB. Open Devices again in a moment.');
       return false;
     }
     const boards = listed.boards ?? [];
@@ -125,7 +125,7 @@ export class WifiPanel {
     const none = Object.assign(document.createElement('option'), {value: '', textContent: 'Choose a gateway', disabled: true, selected: !this.jlink});
     const options = boards.map((board) => Object.assign(document.createElement('option'), {
       value: board.jlink, disabled: !board.can, selected: board.jlink === this.jlink,
-      textContent: `${board.gateway ?? 'A gateway S²I has not seen on Wi-Fi yet'} (J-Link ${board.jlink})${board.can ? '' : ", another room's"}`}));
+      textContent: `${board.gateway ?? 'A gateway FallSentry has not seen on Wi-Fi yet'} (J-Link ${board.jlink})${board.can ? '' : ", another room's"}`}));
     $('wifi-board').replaceChildren(none, ...options);
     $('wifi-board-line').hidden = false;
     this.choosing = !this.jlink;
@@ -176,7 +176,7 @@ export class WifiPanel {
       this.show(body);
       return true;
     } catch {
-      this.note('S²I Hub is not responding. Try again in a moment.');
+      this.note('FallSentry Hub is not responding. Try again in a moment.');
       return false;
     }
   }
@@ -186,7 +186,7 @@ export class WifiPanel {
     this.saved = networks;
     if (!this.joining) this.note(pluggedIn ? '' : 'The gateway is not plugged into this computer by USB.');
     // Which board is on the cable, by name: the panel acts on that one, whichever gateway is chosen above (11/21)
-    const plugged = !pluggedIn || !usb ? '' : !usb.known ? `A gateway S²I has not seen on Wi-Fi yet is plugged in by USB${usb.jlink ? ` (J-Link ${usb.jlink})` : ''}. `
+    const plugged = !pluggedIn || !usb ? '' : !usb.known ? `A gateway FallSentry has not seen on Wi-Fi yet is plugged in by USB${usb.jlink ? ` (J-Link ${usb.jlink})` : ''}. `
       : usb.this ? `${usb.name} is plugged in by USB. ` : `${usb.name} is plugged in by USB, not the gateway chosen above: what you do here goes to ${usb.name}. `;
     if (!pluggedIn || usb !== undefined) this.usb = plugged;
     if (!pluggedIn || usb !== undefined) this.adopt(pluggedIn ? usb : null);
@@ -266,7 +266,7 @@ export class WifiPanel {
         this.note('The gateway is not plugged into this computer by USB.');
       }
     } catch {
-      this.note('S²I Hub is not responding. Try again in a moment.');
+      this.note('FallSentry Hub is not responding. Try again in a moment.');
     } finally {
       this.looking = false;
       this.render();
@@ -473,7 +473,7 @@ export class WifiPanel {
       if (body.plugged_in) return body;
       $('nearby-note').textContent = 'The gateway is not plugged into this computer by USB.';
     } catch {
-      $('nearby-note').textContent = 'S²I Hub is not responding. Try again in a moment.';
+      $('nearby-note').textContent = 'FallSentry Hub is not responding. Try again in a moment.';
     }
     return null;
   }

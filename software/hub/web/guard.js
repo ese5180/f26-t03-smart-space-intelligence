@@ -40,7 +40,7 @@ export function radarSummary(states) {
 
 // What is off, from the Hub's state, in words for the banner, and the change that turns it all back on
 const OFF_WORDS = {
-  system: [(radar) => `S²I is switched off: ${RADAR_CLAUSE[radar]}, the light strip and the voice assistant have stopped, and nobody is being looked after`, {system: {on: true}}],
+  system: [(radar) => `FallSentry is switched off: ${RADAR_CLAUSE[radar]}, the light strip and the voice assistant have stopped, and nobody is being looked after`, {system: {on: true}}],
   care: ['Fall alerts are off', {care: {enabled: true}}],
   rest: ['The bed and sofa rules are off', {rest: {enabled: true}}],
   sensing: [(radar) => `Sensing is paused: ${RADAR_CLAUSE[radar]}`, {privacy: {paused: false}}],
@@ -80,7 +80,7 @@ export async function postConfirmed(url, body) {
 // A change of settings, true once the Hub kept it. One it could not keep (the disk full, the file held: nothing is
 // changed, B-042) is said in the toast rather than the switch seeming to do nothing.
 export async function saveSettings(change) {
-  let reason = 'S²I Hub is not responding. Try again in a moment.';
+  let reason = 'FallSentry Hub is not responding. Try again in a moment.';
   try {
     const reply = await fetch('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)});
     if (reply.ok) return true;
@@ -119,7 +119,7 @@ export class SafetyBanner {
     const words = (key) => (typeof OFF_WORDS[key][0] === 'function' ? OFF_WORDS[key][0](radar) : OFF_WORDS[key][0]);
     $('safety-words').textContent = `${this.off.map(words).join('. ')}.`;
     $('safety-on').textContent = this.off.length > 1 ? 'Turn them back on' : this.off[0] === 'sensing' ? 'Carry on sensing'
-      : this.off[0] === 'system' ? 'Switch S²I on' : 'Turn back on';
+      : this.off[0] === 'system' ? 'Switch FallSentry on' : 'Turn back on';
   }
 
   async turnOn() {

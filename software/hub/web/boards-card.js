@@ -155,7 +155,7 @@ export class BoardsCard {
       this.signature = '';
       return body;
     } catch {
-      this.note('S²I Hub is not responding. Try again in a moment.');
+      this.note('FallSentry Hub is not responding. Try again in a moment.');
       return null;
     } finally {
       this.busy = false;

@@ -136,9 +136,9 @@ if ($running) {
         try { $status = [int]$_.Exception.Response.StatusCode } catch {}
         if ($status -eq 409) {
             # Software is being written to a gateway: cut off, it could be left unable to start. Nothing is stopped.
-            Note "S2I Hub is writing software to a gateway, so it was left running. Close it again once that has finished."
+            Note "FallSentry Hub is writing software to a gateway, so it was left running. Close it again once that has finished."
             if (-not $Quiet) {
-                (New-Object -ComObject WScript.Shell).Popup(($said -join "`n"), 20, "Close S2I Hub", 48) | Out-Null
+                (New-Object -ComObject WScript.Shell).Popup(($said -join "`n"), 20, "Close FallSentry Hub", 48) | Out-Null
             }
             exit 2
         }
@@ -160,12 +160,12 @@ if ($running) {
     $hubIds = @(All-Hub-Processes | ForEach-Object { [int]$_.ProcessId })
     foreach ($socket in Listening) {
         if ($hubIds -contains [int]$socket.OwningProcess) { Stop-Tree $socket.OwningProcess }
-        else { Note "Port $port is held by process $($socket.OwningProcess), which is not S2I Hub; it was left alone." }
+        else { Note "Port $port is held by process $($socket.OwningProcess), which is not FallSentry Hub; it was left alone." }
     }
     if ($left.Count) { Note "Stopped $($left.Count) Hub process(es) that did not close by themselves." }
 } else {
     Note "No Hub was running."
-    foreach ($socket in Listening) { Note "Port $port is held by process $($socket.OwningProcess), which is not S2I Hub; it was left alone." }
+    foreach ($socket in Listening) { Note "Port $port is held by process $($socket.OwningProcess), which is not FallSentry Hub; it was left alone." }
 }
 
 # The Hub's windows: its own browser profile, opened by the launcher, for this port's page. Ordinary browser windows
@@ -296,11 +296,11 @@ $still = @(Hub-Processes).Count + @(Hub-Listening).Count
 if ($still) {
     Note "Something of the Hub is still running ($still); see $log."
 } elseif ($running) {
-    Note "S2I Hub is closed."
+    Note "FallSentry Hub is closed."
 }
 
 if (-not $Quiet) {
     $icon = if ($still) { 48 } else { 64 }
-    (New-Object -ComObject WScript.Shell).Popup(($said -join "`n"), 20, "Close S2I Hub", $icon) | Out-Null
+    (New-Object -ComObject WScript.Shell).Popup(($said -join "`n"), 20, "Close FallSentry Hub", $icon) | Out-Null
 }
 exit [int]($still -gt 0)

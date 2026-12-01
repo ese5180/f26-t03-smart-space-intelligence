@@ -59,7 +59,7 @@ class Launching(unittest.TestCase):
             app.main()
         start.assert_not_called()
         window.assert_not_called()
-        self.assertIn("has not said it is S²I Hub", said.call_args.args[0])
+        self.assertIn("has not said it is FallSentry Hub", said.call_args.args[0])
 
     def test_started_here_the_port_is_looked_at_once_and_busy_is_waited_for(self):
         """Review 22C: after starting the Hub, "hub" then "busy" from two looks warned with no wait."""
