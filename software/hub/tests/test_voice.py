@@ -3370,6 +3370,10 @@ class ServiceTests(unittest.TestCase):
         s.assistant.confirming_ms = wall_ms() - CONFIRM_MS - 1000
         self.assertTrue(s._too_far({"level_db": -65}, "Hi S2I, turn off the lights"))
         self.assertFalse(s._too_far({"level_db": -65}, "Help me"))
+        # read at the sentence's own now, as the assistant reads it (P3FF): in at the last millisecond, heard
+        asked = s.assistant.confirming_ms = 1_000_000
+        self.assertFalse(s._too_far({"level_db": -65}, "Yes", asked + CONFIRM_MS - 1))
+        self.assertTrue(s._too_far({"level_db": -65}, "Yes", asked + CONFIRM_MS))
 
     def test_said_without_its_name_it_is_first_asked_whether_that_was_said_to_it(self):
         """The user, 11/30 evening: "他自己识别我不是在跟他说话，他也可以保持沉默" (listen_after "until_bye")."""

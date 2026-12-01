@@ -584,14 +584,14 @@ class VoiceService:
             if not wake_words_in(self.saying, stop=bool(message[1].get("stop"))):
                 self.assistant.barge(now, stop=bool(message[1].get("stop")))
         elif kind == "wake":
-            if self._too_far(message[1], "(wake word)"):
+            if self._too_far(message[1], "(wake word)", now):
                 return
             self.assistant.keyword(now, alone=bool(message[1].get("alone")), voice=message[1].get("voice"))
         elif kind == "hearing":
             self.assistant.hearing(bool(message[1]), now)
         elif kind == "sentence":
             info = message[1]
-            if self._too_far(info, info.get("text", "")):
+            if self._too_far(info, info.get("text", ""), now):
                 return
             self.heard_count += 1
             # what it wrote going round in a loop, by the words: stopping at its limit alone says nothing of noise, and
@@ -910,7 +910,7 @@ class VoiceService:
         level = max(10, min(100, self.settings["volume"] + (20 if way == "up" else -20)))
         self.hub.update_settings({"voice": {"volume": level}})
 
-    def _too_far(self, info, text):
+    def _too_far(self, info, text, now=None):
         """Too quiet to be the one near the microphone (Settings near_db, the user 11/30): let go, and kept among the
         levels shown. Never while it asks after someone or the alarm sounds: an answer then is heard at any level. Nor
         a call for help, or the answer to "shall I call the staff?": someone on the floor is far from the microphone
@@ -921,9 +921,11 @@ class VoiceService:
         assistant = getattr(self, "assistant", None)
         if level is None or near <= -100 or assistant is None or assistant.asking or assistant.alarm:
             return False
-        # its answer, as long as the assistant itself waits for one (P3FE: confirming_ms stays set after it lapses)
+        # its answer, as long as the assistant itself waits for one (P3FE: confirming_ms stays set after it lapses), at
+        # the now the assistant gets too (P3FF: read again here, a "Yes" inside the window was let go at its edge)
         asked = assistant.confirming_ms
-        if assistant.confirm_pending or (asked is not None and wall_ms() - asked < CONFIRM_MS):
+        now = wall_ms() if now is None else now
+        if assistant.confirm_pending or (asked is not None and now - asked < CONFIRM_MS):
             return False
         if text and (U.call_level(text) or U.by_rules(text).kind == U.HELP):
             return False
