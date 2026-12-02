@@ -459,9 +459,10 @@
     };
     const resize = () => {
       r = fit(canvas, ctx);
-      const hb = hero.getBoundingClientRect();
-      const bottom = hb.bottom - foot.getBoundingClientRect().top + 30;
-      if (window.matchMedia("(min-width: 1100px)").matches) {
+      const hb = hero.getBoundingClientRect(), wide = window.matchMedia("(min-width: 1100px)").matches;
+      // The metre labels hang 22 px below the floor; on narrow screens the caption sits right under them, so leave more air.
+      const bottom = hb.bottom - foot.getBoundingClientRect().top + (wide ? 30 : 42);
+      if (wide) {
         // Wide: words on the left; the room on the right, seen from the other side, radar on the right-hand wall.
         // The person walks between about 1.5 and 3 m from the radar, so 3 m must stay clear of the words.
         const byHeight = (r.height * 0.88 - bottom) / (Y1 - Y0);
@@ -470,7 +471,10 @@
         P = projection(r, { l: r.width - 80, r: 0, t: r.height - bottom - sc * (Y1 - Y0), b: bottom }, 0, -1);
       } else {
         const top = text.getBoundingClientRect().bottom - hb.top + 28;
-        P = projection(r, { l: 0, r: 0, t: top, b: bottom }, 2.2);
+        // Centre the room on 2.2 m, but on a phone slide it so the radar node stays 34 px in from the edge,
+        // as long as the person's side (to about 3.4 m) still fits.
+        const s = Math.max(20, (r.height - top - bottom) / (Y1 - Y0)), half = r.width / 2 / s;
+        P = projection(r, { l: 0, r: 0, t: top, b: bottom }, Math.max(Math.min(2.2, half - 34 / s), 3.4 - half));
       }
     };
     const paint = (ts) => {

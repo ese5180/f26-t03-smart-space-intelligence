@@ -325,6 +325,11 @@ html.js .rv-wipe.is-in { -webkit-mask-position: 0 0; mask-position: 0 0; transfo
       radial-gradient(40% 50% at 10% 40%, rgba(255, 106, 61, .06), transparent 70%);
   }
 }
+@media (max-width: 1099.98px) {
+  /* Narrow: the words on top, the room in a band of its own below them, then the caption and the button.
+     The hero grows rather than squeezing the room when the screen is short. */
+  .hero { height: auto; min-height: max(640px, calc(100svh - var(--nav-h))); max-height: none; grid-template-rows: auto minmax(clamp(230px, 24vw + 140px, 340px), 1fr) auto; }
+}
 @keyframes rise { from { transform: translateY(105%) rotate(2deg); filter: blur(12px); } to { transform: none; filter: none; } }
 @keyframes settle { from { opacity: 0; transform: translateY(16px); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes glow-in { from { opacity: 0; } to { opacity: 1; } }
@@ -443,7 +448,9 @@ html.js .rv-wipe.is-in { -webkit-mask-position: 0 0; mask-position: 0 0; transfo
    edges the way a thick piece of glass or a drop of water does (an SVG displacement map made for each
    control's own size); the layer in front is the rim of light and a highlight that follows the pointer.
    Clicking does nothing special: the glass only shows what is behind it. Other browsers get the same glass without the bending. */
-.lg { position: relative; isolation: isolate; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.lg { isolation: isolate; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* Relative only where the control has no position of its own: the hero's height tag stays absolute, out of the grid. */
+:where(.lg) { position: relative; }
 .lg__lens, .lg__rim { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
 .lg__lens { z-index: -2; -webkit-backdrop-filter: blur(1.5px) saturate(1.7) brightness(1.04); backdrop-filter: blur(1.5px) saturate(1.7) brightness(1.04); }
 /* The bar and the page switch carry words over moving content, so their glass is a little more frosted than the buttons'. */
@@ -1147,7 +1154,6 @@ html.js .deep:not(.is-open) > .deep__in { visibility: hidden; transition: visibi
   .figure-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .nav__inner { gap: 16px; }
   .nav__links { -webkit-mask-image: linear-gradient(to right, #000 82%, transparent); mask-image: linear-gradient(to right, #000 82%, transparent); padding-right: 32px; }
-  .hero { min-height: 680px; }
   .hero__foot { flex-direction: column; align-items: stretch; gap: 14px; }
   .hero__cue { align-self: center; }
   .hero__note { text-align: center; margin: 0 auto; }
