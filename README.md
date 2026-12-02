@@ -72,18 +72,18 @@ Floor times count from when the Hub first reads someone on the floor. Getting up
 
 #### What works today and what is planned
 
-| Function | Status on November 28 | Evidence or note |
+| Function | Status on December 2 | Evidence or note |
 | --- | --- | --- |
 | Radar node → BLE → gateway → Wi-Fi → Hub | Working prototype | IWRL6432BOOST and XIAO nRF52840 radar node, nRF7002 DK gateway, Hub on a Windows laptop. 602 radar frames in 60 s on Oct 24; recorded daily since Nov 4 |
-| Hub → gateway → light node | Working prototype | XIAO nRF52840 and a 1 m, 30-LED WS2812B strip. 11 test commands from the Hub all answered OK in 106–204 ms on Nov 16 (see [MVP Demo](#mvp-demo)) |
+| Hub → gateway → light node | Working prototype | XIAO nRF52840 and a WS2812B strip: 1 m with 30 LEDs until Nov 30, 8 groups of 7 (56 LEDs) since. 11 test commands from the Hub all answered OK in 106–204 ms on Nov 16 (see [MVP Demo](#mvp-demo)) |
 | Posture and floor reading, fall rules | Working in rehearsals | Fifth guided rehearsal, Nov 4: posture 97%, on the floor 100%, no extra people; check-in 20 s and staff alert 60 s after the floor reading. One team member lying down on purpose on a mat, and the thresholds were tuned on these same recordings, so these are not independent test results |
 | Daily use without false alerts | Partly checked | One person, one living room. Over 2.8 hours on Nov 5 nothing was read as on the floor. One false alert on Nov 5, when the user walked out and the radar left a still track behind, led to a fix: a replay of that evening no longer alerts, and 15 other recordings from Nov 4–5 gave the same results as before |
 | Beds and sofas: long stillness, sleep and getting up at night | Built on Nov 10 | Waits as in the table above, learned within limits. No real bed or sofa measured yet |
 | Several people in one room | Rules built, not proven | In two class recordings of three people standing close together, all three were shown in only 6–14% of frames. Needs a 2–3 person recording on the current radar profile |
 | Night path and alert light | Built | The Hub picks what the strip shows: red blink while it calls staff, amber breathing while it checks in, a scene chosen on its Lights page, or a warm night path that follows the person along the strip. The schedule by time of day is planned |
-| Check-in prompt | On the Hub screen, the light strip and the speaker node | Since Nov 21 the speaker node asks out loud and the Hub understands the answer; "I'm OK" ends the check-in (Nov 27). In the product the speaker sits in the gateway |
+| Check-in prompt | On the Hub screen, the light strip and the speaker node | Since Nov 21 the speaker node asks out loud and the Hub understands the answer; "I'm OK" ends the check-in (Nov 27). Since Nov 30 the speaker node is on the Hub computer's USB port. In the product the speaker sits in the gateway |
 | Staff alert | Working on one phone | Push message (ntfy) from the Hub, marked urgent for a real alert. A test message reached a team member's phone on Nov 28. Webhook built. Nurse-call integration is planned |
-| Device health and signed updates | Working on the gateway | Memfault heartbeats and a test coredump (Oct 25); signed BLE updates with rollback (Oct 24 and 28) and a watchdog (Oct 31); signed updates from the Hub over Bluetooth to both gateways (Nov 22, 27 and 28; see [MVP Demo](#mvp-demo)) |
+| Device health and signed updates | Working on the gateway | Memfault heartbeats and a test coredump (Oct 25); signed BLE updates with rollback (Oct 24 and 28) and a watchdog (Oct 31); signed updates from the Hub over Bluetooth to both gateways (Nov 22 to Dec 1; see [MVP Demo](#mvp-demo)) |
 | Check-ins and alerts in the cloud | Working | From gateway 0.3.14 each check-in and alert is counted in Memfault, and each alert arrives within seconds (Nov 17) |
 | Single radar board, product cases, add-on nodes | Planned | Product design in the BOM below |
 
@@ -933,19 +933,19 @@ The firmware, tools and evidence were added in commit [63d47bb](https://github.c
 
 For the MVP the radar node, light node, speaker node and gateway run in one room with the Hub on a laptop. The radar node finds the person, the Hub decides, the speaker node asks out loud, the light node shows it in the room, staff get a push message, and Memfault receives device health and the room's check-ins and alerts. A second gateway runs the same firmware on the same Hub.
 
-| Requirement (manual 3.11) | Status on November 28 | Evidence |
+| Requirement (manual 3.11) | Status on December 2 | Evidence |
 | --- | --- | --- |
 | At least two devices showing the functions below | Two gateways run our signed firmware, report to Memfault and took signed updates over the air. Since November 26 one Hub connects to both. In the room, the radar node, the light node, the speaker node and Gateway 1 work together | [Two gateways, one Hub](#two-gateways-one-hub), [Product Function](#product-function), [Light node](#light-node-the-rooms-light-strip), [Speaker node](#speaker-node-asking-out-loud) |
 | Key data from the devices to a cloud server | Working | Memfault counts every check-in and staff alert and receives each alert within seconds, beside the room's track counts and device health every hour. Tested on November 17 with gateway 0.3.14; alerts from the Hub reached Memfault's Issues page up to November 27, on 0.3.26: [Check-ins and alerts in Memfault](#check-ins-and-alerts-in-memfault) |
-| Over-the-air updates with signed images | Working on both gateways | Built and signed on the Hub, installed from it over Bluetooth at the address the gateway reports: Gateway 2 from 0.3.26 to 0.3.27 on November 27 (4 min 36 s) and from 0.3.28 to 0.3.29 on November 28 (4 min 25 s). Release 0.3.15 from Memfault over Wi-Fi to both gateways on November 18: [Signed updates over Bluetooth](#signed-updates-over-bluetooth), [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
-| Git hooks or CI running unit tests | CI working until November 21; paused since | Firmware CI builds the three firmware applications and runs their unit tests on every push; its last run passed on November 21. The Hub's 2,800 tests pass on our computer: [Tests and CI](#tests-and-ci) |
+| Over-the-air updates with signed images | Working on both gateways | Built and signed on the Hub, installed from it over Bluetooth at the address the gateway reports: Gateway 2 from 0.3.26 to 0.3.27 on November 27 (4 min 36 s), from 0.3.28 to 0.3.29 on November 28 (4 min 25 s) and from 0.3.34 to 0.3.35 on November 29 (5 min 43 s); Gateway 1 from 0.3.34 to 0.3.35 on December 1. Release 0.3.15 from Memfault over Wi-Fi to both gateways on November 18: [Signed updates over Bluetooth](#signed-updates-over-bluetooth), [Wireless Demo](#wireless-demo--secure-firmware-updates), [OTA releases](#ota-releases-with-version-information) |
+| Git hooks or CI running unit tests | CI working until November 21; not run since | Firmware CI builds the three firmware applications and runs their unit tests on every push; its last run passed on November 21. Pushes were then paused until December 1, and the later commits have not run in GitHub Actions. The Hub's 2,847 tests pass on our computer (December 2): [Tests and CI](#tests-and-ci) |
 | Closed Loop AI development | Done on the light node | [Closed Loop Development](#closed-loop-development) |
-| Memfault for managing devices | Working on both gateways, one cohort | On November 28 Memfault listed Gateway 1 on 0.3.28 and Gateway 2 on 0.3.29, with both builds' ELFs in Symbol Files, and received heartbeats from Gateway 1 at 19:54 and from Gateway 2 at 20:07: [Two gateways, one Hub](#two-gateways-one-hub), [Fleet Management](#fleet-management) |
+| Memfault for managing devices | Working on both gateways, one cohort | On November 28 Memfault received heartbeats from Gateway 1 at 19:54 and from Gateway 2 at 20:07. On November 29 the ELFs of 0.3.34 and 0.3.35 went to Symbol Files, and Memfault listed Gateway 1 on 0.3.34 and Gateway 2 on 0.3.35. Both gateways have run 0.3.35 since December 1: [Two gateways, one Hub](#two-gateways-one-hub), [Fleet Management](#fleet-management) |
 | Peripheral devices | Working | The light strip and the speaker node: [Light node](#light-node-the-rooms-light-strip), [Speaker node](#speaker-node-asking-out-loud) |
 
 ### Light node: the room's light strip
 
-The light node is a XIAO nRF52840 Sense driving a 1 m, 30-LED WS2812B strip (Adafruit 2538) from pin D0 through a 330 Ω resistor. The strip has its own 5 V supply, a USB-C power-delivery sink board that we measured at 4.97 V, and shares ground with the XIAO.
+The light node is a XIAO nRF52840 Sense driving a WS2812B strip. Until November 30 it was a 1 m, 30-LED strip (Adafruit 2538) on pin D0 through a 330 Ω resistor, with its own 5 V supply, a USB-C power-delivery sink board that we measured at 4.97 V, sharing ground with the XIAO; the tests below used it. Since the demonstration on November 30 the node drives a strip of 8 groups of 7 LEDs (56 in all) on D1, with the I2S clocks on D2 and D3 ([5490a63](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/5490a634a9ad0a3de57dd96b8c5a90102558a299)).
 
 ```mermaid
 flowchart LR
@@ -953,7 +953,7 @@ flowchart LR
     G -->|"BLE write: 7 or 13 bytes"| N["Light node<br/>draws the effect itself"]
     N -->|"BLE notify: 3-byte ACK"| G
     G -->|"LIGHT_ACK 5"| H
-    N -->|"WS2812B data on D0"| S["30-LED strip"]
+    N -->|"WS2812B data on D1"| S["56-LED strip"]
 ```
 
 | Part | What it does |
@@ -977,7 +977,7 @@ Measured on November 16:
 
 ### Speaker node: asking out loud
 
-The speaker node is a XIAO nRF52840 Sense with its own PDM microphone, a MAX98357A amplifier and a 4 Ω, 3 W speaker, powered over USB. Since November 21 it is the gateway's third Bluetooth node, beside the radar and light nodes: the gateway carries its sound to and from the Hub, and the computer does not connect to it. In the product the speaker sits in the gateway (HRS-07); the prototype keeps it on a node of its own.
+The speaker node is a XIAO nRF52840 Sense with its own PDM microphone, a MAX98357A amplifier and a 4 Ω, 3 W speaker, powered over USB. From November 21 it was the gateway's third Bluetooth node, beside the radar and light nodes, and the gateway carried its sound to and from the Hub, as drawn below. The sound over that link still broke up at times, so since November 30 the demonstration Hub takes the speaker node's sound over USB serial on the same computer (voice setting `port` set to `usb`); the gateway link remains the default. In the product the speaker sits in the gateway (HRS-07); the prototype keeps it on a node of its own.
 
 ```mermaid
 flowchart LR
@@ -989,7 +989,7 @@ flowchart LR
 
 | Part | What it does |
 | --- | --- |
-| Speaker node firmware | Sends the microphone as 16 kHz IMA ADPCM, 20 ms to a frame, only while someone is speaking: it starts 8 dB above the room's level, keeps 0.5 s from before, and stops 0.8 s after the speech ends. While it plays, it sends everything, so the Hub can cancel its own voice. It starts a reply once 300 ms of it has arrived, and makes its chime and alarm itself |
+| Speaker node firmware | Sends the microphone as 16 kHz IMA ADPCM, 20 ms to a frame, only while someone is speaking: it starts 8 dB above the room's level, keeps 0.5 s from before, and stops 0.8 s after the speech ends. While it plays, it sends everything, so the Hub can cancel its own voice. It starts a reply once 300 ms of it has arrived, and makes its chime and alarm itself. Until November 30 its watchdog was fed only between sounds, so the node restarted 13 s into the alarm; it is now fed while a sound plays ([8224d1f](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/8224d1f7f0fabea9587c00dbf0d66ca9bbe63e93)) |
 | Gateway | From 0.3.17 it relays the node's frames both ways without decoding them, on a link at a 15 ms interval and the 1M PHY |
 | Hub | Listens for its names ("hi S2I", "你好小i"), finds where a sentence ends, writes it down and decides what it means: rules first, then a language model on the same computer. It answers in a voice of its own and keeps its usual replies ready on disk |
 
@@ -1003,6 +1003,8 @@ flowchart LR
 | Echo cancelling | WebRTC AEC3 | Processor |
 
 **In a check-in.** When the Hub checks in, the speaker node asks "Are you OK?". An answer such as "我没事" or "I'm OK" ends the check-in and the alert, as **They are OK** does on the Hub, whoever in the room says it. If the person is still on the floor, it asks again 2 minutes later. A call for help, such as "help" or "I can't get up", tells staff at once. Called by name, it also turns the light strip on and off or to a colour, and answers questions about the room.
+
+**Since November 30.** The demonstration Hub answers in English and, once called, keeps listening until it is sent away or nobody has spoken to it for 2 minutes (voice setting `listen_after` set to `until_bye`). It gives no answer to talk that is not meant for it, and talk to someone else does not shorten the time it keeps listening. "I'm OK" with a cough or a filler word beside it still ends an alarm, and a call for help is heard at any loudness.
 
 Measured on November 28:
 
@@ -1071,12 +1073,14 @@ The Hub builds the gateway from the repository's sources with the next version n
 | Nov 22, 20:55 | Gateway 1 | 0.3.18 → 0.3.20 | about 2 min 04 s | 142 s | | 4 min 44 s |
 | Nov 27, 13:43 | Gateway 2 | 0.3.26 → 0.3.27 | 12 s + 114 s | 143 s | 2 s | 4 min 36 s |
 | Nov 28, 17:02 | Gateway 2 | 0.3.28 → 0.3.29 | 119 s | 144 s | 2 s | 4 min 25 s |
+| Nov 29, 15:42 | Gateway 2 | 0.3.34 → 0.3.35 | 193 s | 143 s | 2 s | 5 min 43 s |
+| Dec 1, 22:44 | Gateway 1 | 0.3.34 → 0.3.35 | | 143 s | 2 s | |
 
-The gateway stays on Wi-Fi, connected to the Hub, while the image uploads; on November 22, with Gateway 1's radar running, the room's data kept flowing until the restart. 0.3.27 and 0.3.29 differ from 0.3.26 and 0.3.28 only in the version number, so these runs test the update itself. The update of November 22 was made before the Hub reached gateways by address. Gateway 1 takes the same 0.3.29 at the MVP Demo.
+The gateway stays on Wi-Fi, connected to the Hub, while the image uploads; on November 22, with Gateway 1's radar running, the room's data kept flowing until the restart. 0.3.27, 0.3.29 and 0.3.35 differ from 0.3.26, 0.3.28 and 0.3.34 only in the version number, so these runs test the update itself. The update of November 22 was made before the Hub reached gateways by address. For December 1 the Hub's timeline has the restart (22:44:14), the return with 0.3.35 (22:46:37) and the confirmation (22:46:39), but not the start of the upload.
 
 ### Gateway releases since 0.3.15
 
-Each release was built from the repository's sources and signed with the team's key. The ELFs of 0.3.18 and of 0.3.20 to 0.3.29 are in Memfault's Symbol Files.
+Each release was built from the repository's sources and signed with the team's key. The ELFs of 0.3.18, of 0.3.20 to 0.3.29, and of 0.3.34 and 0.3.35 are in Memfault's Symbol Files. Both gateways run 0.3.35.
 
 | Version | Date | What changed |
 | --- | --- | --- |
@@ -1087,15 +1091,18 @@ Each release was built from the repository's sources and signed with the team's 
 | 0.3.22 | Nov 26 | Installs a Memfault release by itself only when the Hub's switch allows it, off by default; a Memfault download and an update from the Hub take turns at the second slot |
 | 0.3.26 | Nov 27 | Network self-check fixed, below |
 | 0.3.28 | Nov 28 | Wi-Fi power saving off. With it on, the speaker node's sound arrived late and broke up |
-| 0.3.23, 0.3.27, 0.3.29 | Nov 26 to 28 | The same firmware as the release before, with a new version number, for update tests |
+| 0.3.34 | Nov 29 | The Wi-Fi chip is no longer reset as hung while the gateway is idle, and a gateway whose Wi-Fi stays down restarts, below |
+| 0.3.23, 0.3.27, 0.3.29, 0.3.35 | Nov 26 to 29 | The same firmware as the release before, with a new version number, for update tests |
 
-0.3.24 was the first fix for the network self-check below. It ran on Gateway 1 for 50 minutes on November 27 and was replaced by 0.3.26 after review; 0.3.25 never ran.
+0.3.24 was the first fix for the network self-check below. It ran on Gateway 1 for 50 minutes on November 27 and was replaced by 0.3.26 after review; 0.3.25 never ran. 0.3.30 to 0.3.33 were steps toward 0.3.34 that did not pass review. Only 0.3.30 ran, on Gateway 2, for the comparison below.
 
 ### Gateway network self-check
 
 On November 16 the gateway stayed joined to Wi-Fi, with an address, for hours while nothing reached it or left it, until it was restarted. From 0.3.13 it pings the router every 30 s while joined. Four missed answers in a row make it rejoin Wi-Fi, which also fetches a new address lease, and ten restart it. `s2i diagnostics` shows `router_misses` and `router_rejoins`.
 
 On November 27 Gateway 1 lost Wi-Fi during a voice conversation and did not come back: four missed pings made it rejoin while the Hub's session was still busy, the rejoin hung, and the restart counted only while it was joined. From 0.3.26 a round in which the Hub's session was heard counts as an answer, no check runs during an update over Bluetooth, and a rejoin the check started that gets no address within about 90 s restarts the gateway.
+
+On November 29 both gateways dropped off Wi-Fi within a minute of each Hub restart, and Gateway 1 sometimes did not come back. With power saving off (0.3.28) the Wi-Fi chip stays awake, and the Wi-Fi driver's recovery took it for hung whenever the gateway had a few seconds with nothing to send, then reset it. With the Hub stopped, both gateways on 0.3.28 and 0.3.29 were reset about every 70 s, and Gateway 1 then failed to rejoin. From 0.3.34 that recovery is off, and a gateway that had an address this boot and has had none for 2 minutes restarts; a new association first gets 60 s to obtain its address. With the Hub stopped for about 3 minutes, Gateway 2 on 0.3.34 and Gateway 1 on 0.3.34, with its three nodes, were not reset and stayed on Wi-Fi. Commits: [472c3d1](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/472c3d148fc2502f6ad520d7f03f1e291da22f2b) to [216726d](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/216726d659a5c9a1c19d56f93921223d1be931ac).
 
 ### Tests and CI
 
@@ -1112,9 +1119,9 @@ On November 27 Gateway 1 lost Wi-Fi during a voice conversation and did not come
 
 The last run, [#148](https://github.com/ese5180/f26-t03-smart-space-intelligence/actions/runs/44948039525) on commit 2ad21c6 (November 21), passed all six stages in 18 min 1 s. Runs #124 to #147 show as cancelled: each was replaced by the next push, because the workflow cancels a run still going on the same branch.
 
-**The Hub's tests.** `software/hub/tests` holds 75 test files run with Python's `unittest`: the care and fall rules, posture, people counting, the gateway protocol, updates over Bluetooth, voice and the page scripts, and property tests that try many random rooms and timelines. We run them all before each code review. On commit 8b9055b (November 28), the build the Hub runs, the full run passed 2,800 tests.
+**The Hub's tests.** `software/hub/tests` holds 75 test files run with Python's `unittest`: the care and fall rules, posture, people counting, the gateway protocol, updates over Bluetooth, voice and the page scripts, and property tests that try many random rooms and timelines. We run them all before each code review. On commit [848059a](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/848059a421b86d72d124ebae114559bdeeca6b90) (December 2), whose Hub code is what the demonstration laptop runs, the full run passed 2,847 tests in 5 min 26 s, with 49 skipped and 2 expected failures.
 
-**Since November 21.** Pushes have been paused since November 21, so later commits stay on our computers and CI has not run since. They also widen CI: Firmware CI builds the radar node's deployed profiles and the speaker node and requires the light-effects suite as well, and a second workflow, Hub CI, runs the Hub's tests on Windows on every change to `software/hub`.
+**Since November 21.** The course staff asked us on November 21 to pause GitHub work that is billed, so pushes stopped until December 1. The commits of those days reached `main` together on December 2, marked `[skip ci]`, and GitHub Actions cannot run on the repository at present, so CI has not run on them. They also widen CI: Firmware CI builds the radar node's deployed profiles and the speaker node and requires the light-effects suite as well, and a second workflow, Hub CI, runs the Hub's tests on Windows on every change to `software/hub`.
 
 We use no Git hooks.
 
@@ -1135,3 +1142,79 @@ We use no Git hooks.
 | Hub: certified nodes, two gateways, updates over Bluetooth | [`boards.py`](software/hub/s2i_hub/boards.py), [`ota.py`](software/hub/s2i_hub/ota.py) |
 
 Main commits: [1c03841](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/1c038418acd0264ff391237d3d0f478a63c182ce) light node firmware, [fafee28](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/fafee28aa2998b955796c557c146b3e0bc79de0f) gateway link to the light node, [bf653f7](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/bf653f7bdaca0c8b5968a6b8cb0b402be70425d1) Hub light commands, [60bb401](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/60bb4015d33902592657131f5a92a4e378f8f619) effects on the node, [b92371d](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/b92371d26d1bae3be4142ffc8c9f165053986edb) gateway 0.3.13, [0e37146](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/0e3714663697d80dc3fe3369ad5918907ec3ed3f) what the strip shows, [d938b0a](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/d938b0a4c3a9e89ac681c12c7f2cad380b033adf) Lights page, [83c562c](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/83c562c58403a7126e390f10098a8305e46207bc) the strip on the wall, [060d920](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/060d9205d4ae2a00eb614c55e6723444d4b4ebab) and [d458b8f](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/d458b8f0f1414e4d46d9bbcfb13c3a6d970f5706) check-ins and alerts in Memfault.
+
+## Credits
+
+The final report website is at https://ese5180.github.io/f26-t03-smart-space-intelligence/. Its [Credits page](https://ese5180.github.io/f26-t03-smart-space-intelligence/credits.html) lists the same third-party work as this section.
+
+FallSentry brings together embedded firmware, a Windows Hub and models that run at the site.
+
+Firmware versions below refer to the project SDK. Hub model and runtime versions refer to the Windows package built on November 26 from commit [cd1d54c](https://github.com/ese5180/f26-t03-smart-space-intelligence/commit/cd1d54cd040a2ff2fa0bb5ed9cbfbf46bcf7e762). Distribution notices are included in the package and in the components' upstream releases.
+
+### Firmware and radio
+
+| Component and version | Where it is used | License |
+|---|---|---|
+| [nRF Connect SDK v3.4.0](https://github.com/nrfconnect/sdk-nrf/tree/v3.4.0) and [nrfxlib v3.4.0](https://github.com/nrfconnect/sdk-nrfxlib/tree/v3.4.0) | Nordic boards, build manifest and radio libraries | Module-specific terms, including Nordic 5-Clause License |
+| [Zephyr ncs-v3.4.0](https://github.com/nrfconnect/sdk-zephyr/tree/ncs-v3.4.0) | Embedded OS, Bluetooth stack and drivers | Apache-2.0 |
+| [MCUboot ncs-v3.4.0](https://github.com/nrfconnect/sdk-mcuboot/tree/ncs-v3.4.0) | Gateway image verification and rollback | Apache-2.0 |
+| [Memfault Firmware SDK 1.40.0](https://github.com/memfault/memfault-firmware-sdk/tree/1.40.0) | Gateway device health, coredumps and release integration | Memfault Firmware SDK License |
+| [TI mmWave-L SDK 05.05.03.00](https://www.ti.com/tool/MMWAVE-L-SDK), Presence Demo and GTRACK | People tracking on the TI radar chip | TI SDK component manifest; BSD-style terms in GTRACK source |
+
+A November 9 dependency audit counted about 1.20 million lines across third-party source files read by the compiler for four images: gateway 0.3.10 application, bootloader and network core, plus the XIAO radar node. Each file was counted once across the audit. These are dependency-file lines. Our own source count is on the [Source & Build](https://ese5180.github.io/f26-t03-smart-space-intelligence/source.html) page.
+
+Source: team firmware dependency audit, November 9, 2026, using `ninja -t deps`.
+
+### The Windows Hub
+
+| Component and version | Where it is used | License |
+|---|---|---|
+| [CPython 3.12.10](https://www.python.org/downloads/release/python-31210/) | Hub and voice runtimes | PSF License 2.0 |
+| [FastAPI 0.115.6](https://github.com/fastapi/fastapi); [Uvicorn 0.34.0](https://github.com/Kludex/uvicorn) | Hub API and server | MIT; BSD-3-Clause |
+| [websockets 14.1](https://github.com/python-websockets/websockets); [HTTPX 0.28.1](https://github.com/encode/httpx) | Streaming updates and HTTP client | BSD-3-Clause |
+| [smpclient 7.3.0](https://github.com/intercreate/smpclient); [Bleak 3.0.2](https://github.com/hbldh/bleak); [pySerial 3.5](https://github.com/pyserial/pyserial) | Firmware update transport and board connection | Apache-2.0; MIT; BSD-3-Clause |
+| [Paho MQTT 2.1.0](https://github.com/eclipse-paho/paho.mqtt.python) | Optional MQTT integration | EPL-2.0 OR BSD-3-Clause |
+| [three.js r160](https://github.com/mrdoob/three.js/tree/r160) (0.160.0) | Room visualization in the browser | MIT |
+| [llama.cpp b12211](https://github.com/ggml-org/llama.cpp/releases/tag/b12211) and its Windows Vulkan runtime | Local language-model inference | MIT; LLVM OpenMP and bundled vendor notices apply |
+| [sherpa-onnx 2.0.2](https://github.com/k2-fsa/sherpa-onnx); [ONNX Runtime 1.32.0](https://github.com/microsoft/onnxruntime) | Local speech and voice inference | Apache-2.0; MIT |
+| [pywebrtc-audio 0.2.0](https://pypi.org/project/pywebrtc-audio/0.2.0/) with WebRTC AEC3 | Reduces the speaker node's echo in the microphone signal | Apache-2.0 bindings; bundled WebRTC BSD-3-Clause. See package notices. |
+| [PyTorch 2.15.0+cu132](https://github.com/pytorch/pytorch); [Transformers 5.15.1](https://github.com/huggingface/transformers) | Voice model execution | BSD-3-Clause and bundled notices; Apache-2.0 |
+| [qwen-tts-hf 0.1.1.post1](https://github.com/andimarafioti/Qwen3-TTS/tree/distribution/qwen-tts-hf); [faster-qwen3-tts 0.5.4](https://github.com/andimarafioti/faster-qwen3-tts) | Speech synthesis runtime | Apache-2.0; MIT |
+| [NumPy 2.5.5](https://github.com/numpy/numpy); [SciPy 1.18.1](https://github.com/scipy/scipy); [SoundFile 0.14.0](https://github.com/bastibe/python-soundfile) | Audio arrays, processing and file I/O | BSD-3-Clause and bundled component terms |
+
+#### Libraries bundled with llama.cpp
+
+The b12211 release includes cpp-httplib, nlohmann JSON and rotate-bits (MIT), xxHash (BSD-2-Clause), and public-domain code for SHA-1 and SHA-256. The released Windows bundle also credits miniaudio, stb_image and subprocess.h under their public-domain options, and includes the LLVM OpenMP notice.
+
+Sources: Hub requirements and the package's `THIRD-PARTY.txt`, `licenses/` and Python package metadata. The runtime directories carry the component-specific notices for bundled and transitive packages.
+
+### Local models
+
+| Model and release | Job | License |
+|---|---|---|
+| [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B), Q4_K_M GGUF by lmstudio-community | Conversation and fallback intent classification | Apache-2.0 |
+| [Qwen3-ASR-0.6B-hf](https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf) and [sherpa-onnx int8 conversion](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), 2026-03-25 | Speech recognition, two packaged variants | Apache-2.0 |
+| [SenseVoice Small](https://huggingface.co/FunAudioLLM/SenseVoiceSmall), [ASLP-lab Cantonese fine-tune](https://huggingface.co/ASLP-lab/WSYue-ASR), sherpa-onnx int8 release 2025-09-09 | Fast multilingual recognition | FunASR Model Open Source License 1.1 |
+| [Qwen3-TTS-12Hz-1.7B-CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) | Prepared speech and synthesis | Apache-2.0 |
+| [Kokoro-82M v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh), sherpa-onnx conversion | Spoken replies on the processor when graphics-card speech synthesis is off or unavailable | Apache-2.0; see bundled text resources below |
+| [sherpa-onnx Zipformer zh-en 3M](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), 2025-12-20 | Wake-word detection | Apache-2.0 |
+| [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker), sherpa-onnx zh-en 16 kHz Common Advanced conversion | Speaker features | Apache-2.0 |
+| [Silero VAD 6.2.3](https://github.com/snakers4/silero-vad), ONNX | Voice activity detection | MIT |
+
+#### Kokoro's text resources
+
+- [eSpeak NG 1.52-dev](https://github.com/csukuangfj/espeak-ng/tree/f6fed6c58b5e0998b8e68c6610125e2d07d595a7), GPL-3.0. The installer includes source and build instructions for the phoneme data it ships.
+- [CppJieba dictionary bundle 2024-04-19](https://github.com/csukuangfj/cppjieba/releases/tag/sherpa-onnx-2024-04-19), MIT, for Chinese word segmentation.
+- [Icefall AISHELL3 text rules, revision 57345c00](https://huggingface.co/csukuangfj/icefall-tts-aishell3-vits-low-2024-04-06/tree/57345c00), Apache-2.0, for dates, numbers and phone numbers.
+
+Sources: model cards and the Windows release's file manifest and third-party notices. The team's optional radar presence classifier is documented on the [Hub Software](https://ese5180.github.io/f26-t03-smart-space-intelligence/hub.html) page.
+
+### This website
+
+| Typeface | Where it is used | License |
+|---|---|---|
+| [Instrument Sans](https://github.com/Instrument/instrument-sans) 1.000, The Instrument Sans Project Authors | Body text, headings and chart labels | [SIL Open Font License 1.1](https://ese5180.github.io/f26-t03-smart-space-intelligence/assets/fonts/InstrumentSans-OFL.txt) |
+| [Instrument Serif](https://github.com/Instrument/instrument-serif) 1.000, The Instrument Serif Project Authors | Italic accents on the home page: the team name, a quotation and the spoken lines | [SIL Open Font License 1.1](https://ese5180.github.io/f26-t03-smart-space-intelligence/assets/fonts/InstrumentSerif-OFL.txt) |
+| [Geist Mono](https://github.com/vercel/geist-font) 1.401, The Geist Project Authors | Code, timers and live readouts | [SIL Open Font License 1.1](https://ese5180.github.io/f26-t03-smart-space-intelligence/assets/fonts/GeistMono-OFL.txt) |
+
+The font files are served with the site from `assets/fonts/`, each with its license text. The version after each name is the one in that font file’s own name table.
