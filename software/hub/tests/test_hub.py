@@ -318,18 +318,20 @@ class ApiTests(unittest.TestCase):
         from s2i_hub.hub import TELL_AGAIN_MS
         sim = self.hub.states["sim"]
         sent = []
+        tell = self.hub._tell_again   # called by hand here; the Hub's own ticks are kept out (_no_reminders)
+        self._no_reminders()
         self.hub._deliver = lambda state, title, message, urgent, **kwargs: sent.append(title)
         with mock.patch.object(sim, "concern", return_value={"stage": "alert"}):
             self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 60})], 0)
-            self.hub._tell_again(sim, TELL_AGAIN_MS - 1)
+            tell(sim, TELL_AGAIN_MS - 1)
             self.assertEqual(len(sent), 1)
-            self.hub._tell_again(sim, TELL_AGAIN_MS)
+            tell(sim, TELL_AGAIN_MS)
             self.assertEqual(sent[-1], "Practice: Still needs help: Demo room")
             self.assertEqual(self.client.get("/api/state").json()["gateways"][0]["told"]["times"], 2)
         again = [e["detail"] for e in self.hub.timeline.list("sim") if e["kind"] == "alert.told_again"]
         self.assertEqual(again, [{"times": 2, "open_min": 5, "alert": 1}], "whose reminder it is too (review of P3AI)")
         with mock.patch.object(sim, "concern", return_value=None):
-            self.hub._tell_again(sim, 2 * TELL_AGAIN_MS)
+            tell(sim, 2 * TELL_AGAIN_MS)
         self.assertNotIn("sim", self.hub.told)
         self.assertEqual(len(sent), 2)
 
@@ -459,6 +461,7 @@ class ApiTests(unittest.TestCase):
         sim = self.hub.states["sim"]
         now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000
         self.hub._deliver = lambda *args, **kwargs: None
+        self._no_reminders()
         went = {"t_ms": now - 50_000, "failed": [], "all_failed": False}
         for set_first, then in ((True, ""), (False, "https://ntfy.sh/s2i-test")):
             with self.subTest(set_first=set_first):
@@ -481,10 +484,18 @@ class ApiTests(unittest.TestCase):
                     self.assertEqual((shown["alert_state"], shown["staff_last"], state["staff"]["ways"]), ("none", None, ["ntfy"]))
                 self.assertEqual(self.hub.alert_state("sim"), shown["alert_state"], "what the voice reads")
 
+    def _no_reminders(self):
+        """The alarms these tests note straight in have no concern in the care rules behind them, so the Hub's own
+        once-a-second reminder check, landing mid-test, took them away as over: a full run on a busy computer failed one
+        of them now and then (12/2). It is kept out for the rest of the test; the reminders have tests of their own."""
+        if not isinstance(self.hub._tell_again, mock.Mock):
+            self.enterContext(mock.patch.object(self.hub, "_tell_again"))
+
     def _back_to_rehearsal(self, practice_went, first_rehearsal=True):
         sim = self.hub.states["sim"]
         now = next(e["t_ms"] for e in self.hub.timeline.entries if e["kind"] == "hub.started") + 600_000
         self.hub._deliver = lambda *args, **kwargs: None
+        self._no_reminders()
         with mock.patch.object(sim, "kind", "gateway"):
             with mock.patch.object(self.hub, "_judge_rehearsal", side_effect=[first_rehearsal, False, False]):
                 self.hub._notes(sim, [("care.alert", {"track": 2, "floor": True, "still_s": 120, "lineage": 20,
