@@ -1,9 +1,9 @@
 {
- "generated": "2026-12-02T14:40-05:00",
- "commit": "ecf2244",
+ "generated": "2026-12-02T14:47-05:00",
+ "commit": "240746f",
  "code": {
-  "total_lines": 98963,
-  "total_nonblank": 88279,
+  "total_lines": 98974,
+  "total_nonblank": 88289,
   "files": 338,
   "firmware_lines": 12255,
   "tools_lines": 5236,
@@ -27,8 +27,8 @@
     "key": "hub_tests",
     "label": "Hub tests",
     "files": 100,
-    "lines": 40302,
-    "nonblank": 34909
+    "lines": 40313,
+    "nonblank": 34919
    },
    {
     "key": "fw_gateway",
@@ -104,10 +104,10 @@
   "method": "Physical lines (blank and comment lines included) of code, test and build/config files: .c .cmd .conf .css .h .html .iss .js .mjs .overlay .ps1 .py .sh .yaml .yml and Kconfig. Not counted: documentation, data, images, the bundled three.js library and other third-party code."
  },
  "git": {
-  "commits": 916,
+  "commits": 917,
   "first_day": "2026-09-21",
-  "last_day": "2026-11-30",
-  "days_with_commits": 34
+  "last_day": "2026-12-02",
+  "days_with_commits": 35
  },
  "tests": {
   "hub_test_functions": 2894,
@@ -115,7 +115,7 @@
   "firmware_unit_tests": 58,
   "hub_js_test_files": 25,
   "last_full_run": {
-   "commit": "ecf2244",
+   "commit": "240746f",
    "passed": 2851,
    "skipped": 48,
    "expected_failures": 2,

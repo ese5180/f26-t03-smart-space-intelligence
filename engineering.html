@@ -82,8 +82,8 @@
     <p class="lede">Small changes, each one checked, many times over.</p>
     <div class="numbers">
       <div class="figure-row">
-        <div class="figure-row__value">916</div>
-        <p class="figure-row__text">commits<span>From September 21 to November 30, on 34 different days.</span></p>
+        <div class="figure-row__value">917</div>
+        <p class="figure-row__text">commits<span>From September 21 to December 2, on 35 different days.</span></p>
       </div>
       <div class="figure-row">
         <div class="figure-row__value figure-row__value--long">0.3.0 → 0.3.35</div>
@@ -103,14 +103,14 @@
 
 <section class="section" aria-labelledby="code-title">
   <div class="wrap">
-    <h2 class="headline" id="code-title" data-index="Code and tests">98,963 lines.</h2>
-    <p class="lede">Code, tests and build scripts we wrote, at commit ecf2244. Libraries we use are counted separately, on the <a href="credits.html">Credits</a> page.</p>
+    <h2 class="headline" id="code-title" data-index="Code and tests">98,974 lines.</h2>
+    <p class="lede">Code, tests and build scripts we wrote, at commit 240746f. Libraries we use are counted separately, on the <a href="credits.html">Credits</a> page.</p>
     <table class="table" data-bars="2">
       <thead><tr><th scope="col">Part</th><th scope="col" class="num">Files</th><th scope="col" class="num">Lines</th></tr></thead>
       <tbody>
         <tr><td>Hub (Python)</td><td class="num">65</td><td class="num">29,732</td></tr>
         <tr><td>Hub web app</td><td class="num">32</td><td class="num">11,438</td></tr>
-        <tr><td>Hub tests</td><td class="num">100</td><td class="num">40,302</td></tr>
+        <tr><td>Hub tests</td><td class="num">100</td><td class="num">40,313</td></tr>
         <tr><td>Gateway firmware</td><td class="num">43</td><td class="num">4,820</td></tr>
         <tr><td>Radar node firmware</td><td class="num">24</td><td class="num">3,441</td></tr>
         <tr><td>Light node firmware</td><td class="num">17</td><td class="num">1,209</td></tr>
@@ -125,7 +125,7 @@
     <div class="numbers">
       <div class="figure-row">
         <div class="figure-row__value">2,851</div>
-        <p class="figure-row__text">tests passing in a full run of the Hub suite<span>The full run at commit ecf2244: 2,851 passed, 48 skipped and 2 expected failures, none failed.</span></p>
+        <p class="figure-row__text">tests passing in a full run of the Hub suite<span>The full run at commit 240746f: 2,851 passed, 48 skipped and 2 expected failures, none failed.</span></p>
       </div>
       <div class="figure-row">
         <div class="figure-row__value">2,894</div>
@@ -168,8 +168,8 @@
     <h2 class="headline" id="count-title" data-index="How we counted">How we counted.</h2>
     <div class="deep">
       <div class="body" data-fold>
-        <p><strong>Code.</strong> Physical lines (blank and comment lines included) of code, test and build/config files: .c .cmd .conf .css .h .html .iss .js .mjs .overlay .ps1 .py .sh .yaml .yml and Kconfig. Not counted: documentation, data, images, the bundled three.js library and other third-party code. Counted at commit ecf2244.</p>
-        <p><strong>Tests.</strong> Test functions are counted from the source (Python AST: functions named test_*; @given decorators; Zephyr ZTEST cases). The full run is a complete run of the Hub suite with python -m unittest discover, as the Hub&#x27;s README describes. The full run of 2,851 was made at commit ecf2244, the commit the code on this page is counted at; the 48 skipped tests need the voice assistant’s own Python packages (numpy, scipy, torch) or the right to create symbolic links on Windows.</p>
+        <p><strong>Code.</strong> Physical lines (blank and comment lines included) of code, test and build/config files: .c .cmd .conf .css .h .html .iss .js .mjs .overlay .ps1 .py .sh .yaml .yml and Kconfig. Not counted: documentation, data, images, the bundled three.js library and other third-party code. Counted at commit 240746f.</p>
+        <p><strong>Tests.</strong> Test functions are counted from the source (Python AST: functions named test_*; @given decorators; Zephyr ZTEST cases). The full run is a complete run of the Hub suite with python -m unittest discover, as the Hub&#x27;s README describes. The full run of 2,851 was made at commit 240746f, the commit the code on this page is counted at; the 48 skipped tests need the voice assistant’s own Python packages (numpy, scipy, torch) or the right to create symbolic links on Windows.</p>
         <p><strong>Radar hours.</strong> Radar frames from a live radar node that the Hub saved, from October 30 to December 2, 03:00. Time is added between two frames of the same recording only when they are at most 5 seconds apart, so pauses and gaps do not count. Of the Hub’s 383 recording files, 285 hold radar frames; 97 are from the second gateway, which had no radar node, and 1 is an early capture in another format. Days are the calendar days that have at least one frame.</p>
         <p><strong>Camera reference.</strong> Rows written while a camera recorded next to the radar, timed the same way. The camera was for training and testing only.</p>
         <p><strong>Speech events.</strong> Entries the Hub logged each time it heard speech and decided what it meant, from November 19 to December 2. They include phrases it could not make out.</p>
@@ -186,7 +186,7 @@
 <footer class="footer"><div class="footer__inner">
 <ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
 <p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
-<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit 240746f, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
 </div></footer>
 <script src="assets/site.js?v=1741e5bfc3" defer></script>
 </body>
