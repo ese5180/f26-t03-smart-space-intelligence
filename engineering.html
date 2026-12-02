@@ -28,8 +28,8 @@
     <p class="lede">The Hub saves the live radar it receives. We picked recordings of hard cases and played them back through the Hub at real speed to try changes to the rules before using them.</p>
     <div class="numbers">
       <div class="figure-row">
-        <div class="figure-row__value">354.2<small>hours</small></div>
-        <p class="figure-row__text">of live radar recorded<span>15,402,804 frames in 286 recordings, on 28 different days from October 30 to December 2.</span></p>
+        <div class="figure-row__value">345.4<small>hours</small></div>
+        <p class="figure-row__text">of live radar recorded<span>15,005,941 frames in 285 recordings, on 28 different days from October 30 to December 2.</span></p>
       </div>
       <div class="figure-row">
         <div class="figure-row__value">61.6<small>hours</small></div>
@@ -158,7 +158,7 @@
       </tbody>
     </table>
     <div class="deep">
-      <p class="source">“Fixed and re-reviewed” means the change passed a second review of the code. For 30 of those, the record says the check was done in code or on the computer only, without the devices. Of the 19 still open, 5 have a fix installed whose second review has not passed.</p>
+      <p class="source">“Fixed and re-reviewed” means the change passed a second review of the code. For 30 of those, the record says the check was done in code or on the computer only, without the devices. Changes for 5 of the 19 open issues are installed in the demo setup. The review records for these issues are still awaiting full sign-off.</p>
     </div>
   </div>
 </section>
@@ -170,7 +170,7 @@
       <div class="body" data-fold>
         <p><strong>Code.</strong> Physical lines (blank and comment lines included) of code, test and build/config files: .c .cmd .conf .css .h .html .iss .js .mjs .overlay .ps1 .py .sh .yaml .yml and Kconfig. Not counted: documentation, data, images, the bundled three.js library and other third-party code. Counted at commit ecf2244.</p>
         <p><strong>Tests.</strong> Test functions are counted from the source (Python AST: functions named test_*; @given decorators; Zephyr ZTEST cases). The full run is a complete run of the Hub suite with python -m unittest discover, as the Hub&#x27;s README describes. The full run of 2,851 was made at commit ecf2244, the commit the code on this page is counted at; the 48 skipped tests need the voice assistant’s own Python packages (numpy, scipy, torch) or the right to create symbolic links on Windows.</p>
-        <p><strong>Radar hours.</strong> Radar frames from a live radar node that the Hub saved, from October 30 to December 2, 12:00. Time is added between two frames of the same recording only when they are at most 5 seconds apart, so pauses and gaps do not count. Of the Hub’s 384 recording files, 286 hold radar frames; 97 are from the second gateway, which had no radar node, and 1 is an early capture in another format. Days are the calendar days that have at least one frame.</p>
+        <p><strong>Radar hours.</strong> Radar frames from a live radar node that the Hub saved, from October 30 to December 2, 03:00. Time is added between two frames of the same recording only when they are at most 5 seconds apart, so pauses and gaps do not count. Of the Hub’s 383 recording files, 285 hold radar frames; 97 are from the second gateway, which had no radar node, and 1 is an early capture in another format. Days are the calendar days that have at least one frame.</p>
         <p><strong>Camera reference.</strong> Rows written while a camera recorded next to the radar, timed the same way. The camera was for training and testing only.</p>
         <p><strong>Speech events.</strong> Entries the Hub logged each time it heard speech and decided what it meant, from November 19 to December 2. They include phrases it could not make out.</p>
         <p><strong>Issues.</strong> Each issue from the code review is classed one by one from its record: fixed and re-reviewed when a second review passed it; still open otherwise; kept as designed when we decided not to change it. New issues are added as they are found, so the totals are as of this snapshot.</p>

@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-02T12:24-05:00",
+ "generated": "2026-12-02T13:41-05:00",
  "commit": "ecf2244",
  "code": {
   "total_lines": 98963,
@@ -245,12 +245,12 @@
   "staged_falls_nov4": 7,
   "staged_falls_asked": 7,
   "staged_falls_alerted_live": 6,
-  "voice_heard": 1349,
+  "voice_heard": 1340,
   "voice_from": "2026-11-19",
   "voice_to": "2026-12-02",
   "care_checks": 139,
   "care_alerts": 77,
-  "timeline_events": 34680,
+  "timeline_events": 34522,
   "timeline_from": "2026-10-30",
   "timeline_to": "2026-12-02"
  },
@@ -261,16 +261,16 @@
   "tracking_eval_reports": 673
  },
  "data": {
-  "record_files": 384,
+  "record_files": 383,
   "record_files_other_format": 1,
   "record_files_no_radar": 97,
   "record_files_no_radar_gateways": [
    "gw-2"
   ],
-  "until": "2026-12-02T12:00-05:00",
-  "radar_recordings": 286,
-  "radar_frames": 15402804,
-  "radar_hours": 354.2,
+  "until": "2026-12-02T03:00-05:00",
+  "radar_recordings": 285,
+  "radar_frames": 15005941,
+  "radar_hours": 345.4,
   "radar_days": 28,
   "radar_from": "2026-10-30",
   "radar_to": "2026-12-02",
