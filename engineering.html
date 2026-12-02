@@ -7,7 +7,7 @@
 <title>Engineering — FallSentry</title>
 <meta name="description" content="How FallSentry was built: hundreds of hours of radar recordings, problems found and measured, the commit history, automated tests and a code review whose fixes were reviewed again.">
 <meta name="color-scheme" content="light dark">
-<link rel="stylesheet" href="assets/site.css?v=6267baed69">
+<link rel="stylesheet" href="assets/site.css?v=bc0cd538d0">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -87,7 +87,7 @@
       </div>
       <div class="figure-row">
         <div class="figure-row__value figure-row__value--long">0.3.0 → 0.3.35</div>
-        <p class="figure-row__text">gateway firmware versions built<span>Both gateways run 0.3.35, each updated over Bluetooth. Each image is signed with the team’s key, so the gateway’s bootloader only accepts our own images. The Hub installer (package 2123d876) carries 18 release images.</span></p>
+        <p class="figure-row__text">gateway firmware versions built<span>Both gateways run 0.3.35, each updated over Bluetooth. Each image is signed with the team’s key, so the gateway’s bootloader only accepts our own images. The Hub installer (built from commit cd1d54c) carries 18 release images.</span></p>
       </div>
       <div class="figure-row">
         <div class="figure-row__value">57</div>
@@ -176,7 +176,7 @@
         <p><strong>Issues.</strong> Each issue from the code review is classed one by one from its record: fixed and re-reviewed when a second review passed it; still open otherwise; kept as designed when we decided not to change it. New issues are added as they are found, so the totals are as of this snapshot.</p>
         <p><strong>Disconnects.</strong> The Hub’s own log for one gateway on November 22: 13:00–20:55 on firmware 0.3.18, then 21:00–22:00 on 0.3.20.</p>
         <p><strong>Staged falls.</strong> Seven falls by one person in one room onto a mat on November 4. The Hub asked in all seven and generated six staff alerts that evening. A later replay of those same recordings, with code tuned on them, alerted in all seven.</p>
-        <p><strong>Sizes.</strong> From the installer’s own file list (package 2123d876, built November 26): 21,312 files, 14.6 GB, where 1 GB is 10⁹ bytes.</p>
+        <p><strong>Sizes.</strong> From the installer’s own file list (built from commit cd1d54c on November 26): 21,312 files, 14.6 GB, where 1 GB is 10⁹ bytes.</p>
       </div>
     </div>
   </div>
@@ -188,6 +188,6 @@
 <p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
 <p>Numbers on this site are counted from the project itself: source code at commit 4fe4069, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
 </div></footer>
-<script src="assets/site.js?v=45c0dfefc8" defer></script>
+<script src="assets/site.js?v=4ed311332f" defer></script>
 </body>
 </html>

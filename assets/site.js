@@ -904,7 +904,7 @@
       };
       still();
       onSize(canvas, still);
-      clock.textContent = "Nov 4, 17:59–18:01";
+      clock.textContent = "Nov 4, 17:59–18:00";
       stateB.textContent = "Standing, then on the floor";
       return;
     }
@@ -1391,12 +1391,19 @@
       if (!isFinite(target)) return;
       const b = el.getBoundingClientRect();
       if (b.top < window.innerHeight && b.bottom > 0) return;   // already on screen: leave it
-      el.textContent = fmt(0, dec);
+      // The counting figure is drawn on its own; the real value stays in the page for screen readers and
+      // for printing (which never scrolls a number into view), and comes back when the count ends.
+      const run = html("span", "count__run"), real = html("span", "count__real");
+      run.setAttribute("aria-hidden", "true");
+      run.textContent = fmt(0, dec);
+      real.textContent = text;
+      el.textContent = "";
+      el.append(run, real);
       once(el, () => {
         const t0 = performance.now(), D = 1600;
         const step = (ts) => {
           const k = clamp((ts - t0) / D, 0, 1);
-          el.textContent = fmt(target * easeOut(k), dec);
+          run.textContent = fmt(target * easeOut(k), dec);
           if (k < 1) requestAnimationFrame(step); else el.textContent = text;
         };
         requestAnimationFrame(step);

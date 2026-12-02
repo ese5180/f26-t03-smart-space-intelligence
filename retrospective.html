@@ -7,7 +7,7 @@
 <title>Retrospective — FallSentry</title>
 <meta name="description" content="What worked in FallSentry, what did not, what we would do differently with limited time and money, and whether we would change the system design.">
 <meta name="color-scheme" content="light dark">
-<link rel="stylesheet" href="assets/site.css?v=6267baed69">
+<link rel="stylesheet" href="assets/site.css?v=bc0cd538d0">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -82,7 +82,7 @@
   </div>
   <div class="gallery gallery--notes gallery--page" data-gallery role="region" aria-roledescription="carousel" aria-label="Notes">
     <ul class="gallery__track">
-      <li class="note" aria-roledescription="slide"><h3>Wireless.</h3><p>Bluetooth LE from the nodes to one gateway, and Wi-Fi from the gateway to the Hub, uses the Bluetooth already on each node’s board and puts only one device per room on the building’s network. For radar and light it worked; for two-way voice it is tight. We would test giving the speaker its own Wi-Fi link, or a wire, and leave Bluetooth to the sensors.</p><span class="note__n" aria-hidden="true">1 / 3</span></li>
+      <li class="note" aria-roledescription="slide"><h3>Wireless.</h3><p>Bluetooth LE from the nodes to one gateway, and Wi-Fi from the gateway to the Hub, uses the Bluetooth already on each node’s board and puts only one device per room on the building’s network. For radar and light it worked; for two-way voice it was tight, and since November 30 the demonstration speaker has run over USB to the Hub PC. In the product the speaker sits in the gateway, so voice would skip the Bluetooth link and leave it to the sensors.</p><span class="note__n" aria-hidden="true">1 / 3</span></li>
       <li class="note" aria-roledescription="slide"><h3>Sensors.</h3><p>One radar on a wall sees what is in front of it. We would test a ceiling mount, or a second radar across the room, to see over desks and around beds and to tell two people apart more reliably.</p><span class="note__n" aria-hidden="true">2 / 3</span></li>
       <li class="note" aria-roledescription="slide"><h3>Market.</h3><p>We started with hotel rooms and, in Concept Refinement, chose nursing homes and assisted living as the first market, where a fall alone at night is the real risk and staff are there to respond. Next we would work with care staff on how an alert reaches the person on duty.</p><span class="note__n" aria-hidden="true">3 / 3</span></li>
     </ul>
@@ -99,6 +99,6 @@
 <p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
 <p>Numbers on this site are counted from the project itself: source code at commit 4fe4069, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
 </div></footer>
-<script src="assets/site.js?v=45c0dfefc8" defer></script>
+<script src="assets/site.js?v=4ed311332f" defer></script>
 </body>
 </html>

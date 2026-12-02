@@ -7,7 +7,7 @@
 <title>Course Milestones — FallSentry</title>
 <meta name="description" content="The tests and design decisions that took FallSentry from a room-lighting concept to a working care prototype.">
 <meta name="color-scheme" content="light dark">
-<link rel="stylesheet" href="assets/site.css?v=6267baed69">
+<link rel="stylesheet" href="assets/site.css?v=bc0cd538d0">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -58,12 +58,16 @@
       <tbody>
         <tr><th scope="row">Valid update</th><td>The signed image installed over Bluetooth, confirmed itself and rejoined Wi-Fi.</td></tr>
         <tr><th scope="row">Wrong key or changed image</th><td>The gateway rejected the image and stayed on the working firmware.</td></tr>
+        <tr><th scope="row">Interrupted upload</th><td>The gateway kept running 0.1.1. The restarted upload resumed from the last received offset and finished in about 40 seconds.</td></tr>
         <tr><th scope="row">Test image left unconfirmed</th><td>The next reset restored the previous firmware.</td></tr>
         <tr><th scope="row">Radar after the update</th><td>The Hub received 602 frames in 60 seconds over Bluetooth and Wi-Fi.</td></tr>
+        <tr><th scope="row">Serial recovery (extra credit)</th><td>On October 28, holding Button 1 during reset entered MCUboot recovery over UART. An image signed with a different key was rejected and the gateway stayed in recovery. The team-signed 0.2.0 image then booted and confirmed itself.</td></tr>
+        <tr><th scope="row">Watchdog rollback</th><td>On November 2, a test image hung before confirmation. The three-minute hardware watchdog reset the gateway, and MCUboot restored the previous image.</td></tr>
       </tbody>
     </table>
     <div class="deep">
-      <p class="source">Project README, Wireless Demo and Secure Firmware Updates, October 24, 2026 update tests.</p>
+      <p class="body">From November 2, the gateway could also install signed releases from Memfault over Wi-Fi. <a href="firmware.html#ways-title">See the update paths</a>.</p>
+      <p class="source"><a href="https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/4fe4069e02b9b76b587ba534e6d3541fa2f3950b/README.md#wireless-demo--secure-firmware-updates">Project README, Wireless Demo and Secure Firmware Updates</a>. October 24 update tests, October 28 UART recovery and November 2 Fleet Management reboot records.</p>
     </div>
   </div>
 </section>
@@ -104,9 +108,18 @@
     <p class="lede">Connect room behavior to fleet evidence.</p>
     <a class="more" href="demo.html">See the Demo</a>
     <div class="deep">
-      <p class="body">The radar node, light node, gateway and Hub worked together during room rehearsals. Amber showed a check-in and red showed a staff alert. The gateway forwarded care events and counts to Memfault. Two gateways also took the same signed 0.3.15 release over Wi-Fi and confirmed the update.</p>
-      <p class="body">The later room prototype adds the speaker node so a resident can reply by voice. That build and the staged fall results are documented on the Demo page.</p>
-      <p class="source">Project README, MVP Demo. November 17 care-event checks and November 18 two-gateway update evidence in <code>validation/mvp/</code>.</p>
+      <p class="body">The MVP ran the radar node, light node, speaker node and Gateway 1 with the Hub on a laptop. The speaker node asked aloud so the resident could reply by voice. The light node pulsed amber for a check-in and flashed red for a staff alert. The Hub sent staff alerts through its push notification service.</p>
+      <p class="body">From November 30, the demonstration used a 56-LED strip in eight groups of seven and carried speaker audio directly to the Hub over USB serial.</p>
+      <p class="body">Both gateways reported device health to Memfault. Gateway 1 also sent room care counts and alerts. The November 17 test sent care events on 0.3.14, and Hub alerts appeared in Memfault Issues through November 27, on 0.3.26. Since November 26, one Hub has discovered both gateways automatically and shown each as a separate room. Both were running 0.3.35 by December 1.</p>
+      <p class="body">On November 18, both gateways downloaded and confirmed signed 0.3.15 from Memfault over Wi-Fi. The Hub also built, signed and installed updates over Bluetooth using the address reported by each gateway.</p>
+      <ul class="body">
+        <li>Gateway 2 on November 27: 0.3.26 → 0.3.27 in 4 min 36 s.</li>
+        <li>Gateway 2 on November 28: 0.3.28 → 0.3.29 in 4 min 25 s.</li>
+        <li>Gateway 2 on November 29: 0.3.34 → 0.3.35 in 5 min 43 s.</li>
+        <li>Gateway 1 on December 1: 0.3.34 → 0.3.35, confirmed after restart.</li>
+      </ul>
+      <p class="body">Firmware CI last passed in GitHub Actions on November 21. Pushes were paused until December 1. As of December 2, the newer commits had reached main without running in GitHub Actions. The December 2 Hub suite at <code>848059a</code> ran locally. Of 2,901 tests, 2,851 passed, 48 were skipped and 2 failed as expected. There were zero unexpected failures or errors.</p>
+      <p class="source"><a href="https://github.com/ese5180/f26-t03-smart-space-intelligence/blob/4fe4069e02b9b76b587ba534e6d3541fa2f3950b/README.md#mvp-demo">Project README, MVP Demo</a>, including Two gateways, one Hub, Signed updates over Bluetooth and Tests and CI. November 17 care-event checks and November 18 two-gateway update evidence in <code>validation/mvp/</code>.</p>
     </div>
   </div>
 </section>
@@ -138,6 +151,6 @@
 <p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
 <p>Numbers on this site are counted from the project itself: source code at commit 4fe4069, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
 </div></footer>
-<script src="assets/site.js?v=45c0dfefc8" defer></script>
+<script src="assets/site.js?v=4ed311332f" defer></script>
 </body>
 </html>

@@ -1197,12 +1197,55 @@ html.js .deep:not(.is-open) > .deep__in { visibility: hidden; transition: visibi
   @view-transition { navigation: none; }
 }
 
+/* A number that counts up on screen keeps its real value beside the counting one, for screen readers and print. */
+.count__real { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Print (and Save as PDF): everything shows, nothing moves, each section keeps its own colours. */
 @media print {
+  .count__run { display: none; }
+  .count__real { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .particles.is-live canvas { display: none; }
+  .particles.is-live .particles__value { position: static !important; width: auto; height: auto; overflow: visible; clip-path: none; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html.morph { background: #fff !important; }
+  html.morph .section--night, html.morph .hero, html.morph .problems { background: var(--night) !important; }
+  html.morph .section--mist { background: var(--mist) !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+
+  /* Folded and tucked text opens. */
   .fold > .fold__body { max-height: none !important; opacity: 1 !important; }
   .fold__btn, .deep__toggle { display: none; }
   html.js .deep { grid-template-rows: 1fr; opacity: 1; }
-  html.js .deep > .deep__in { visibility: visible; }
-  .nav, .hero__cue, .story__rail, .ota__replay, .gallery__controls, .hero__scene { display: none; }
-  .section { padding: 48px 0; }
+  html.js .deep > .deep__in, html.js .deep:not(.is-open) > .deep__in { visibility: visible; }
   html.js .rv, html.js .rv-grow, html.js .rv-slide, html.js .rv-wipe { opacity: 1; transform: none; filter: none; -webkit-mask-image: none; mask-image: none; }
+  .panel__viz.is-waiting .tickmark { opacity: 1; }
+  .panel__viz.is-waiting .gaps__bar i, .panel__viz.is-waiting .dots i, .table.is-waiting .tbar { transform: none; opacity: 1; }
+  .chart.is-waiting .grow { transform: none; }
+  .chart.is-waiting .bar, .chart.is-waiting .track { clip-path: none; }
+
+  /* Controls and pointer toys go. */
+  .nav, .page-index, .hero__cue, .hero__probe, .drop, .tip, .story__rail, .ota__replay, .gallery__controls, .hero__scene, .problems__progress { display: none !important; }
+  .section { padding: 48px 0; }
+  .hero { height: auto; min-height: 0; max-height: none; padding-top: 48px; padding-bottom: 32px; }
+
+  /* Every slide of a carousel prints, one under another. */
+  .gallery, .gallery--page, .gallery--devices { margin-left: 0; margin-right: 0; }
+  .gallery__track { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; overflow: visible; padding: 10px 0 0; cursor: auto; }
+  .gallery__track > li, .gallery.is-live .gallery__track > li:not(.is-on) { width: auto !important; max-width: none; opacity: 1; transform: none; break-inside: avoid; }
+  .card { height: 480px; }
+
+  /* The hard problems: the panels stack instead of moving across. */
+  .problems, .problems.is-live { height: auto !important; padding: 48px 0; }
+  .problems.is-live .problems__pin { position: static; height: auto; min-height: 0; overflow: visible; padding: 0; }
+  .problems__viewport { overflow: visible; }
+  .problems__track { display: grid; grid-template-columns: minmax(0, 1fr); width: auto; padding: 0 var(--pad); transform: none !important; }
+  .panel { width: auto; min-height: 0; break-inside: avoid; }
+
+  /* The fall story: the picture once, then every step of it. */
+  .story.is-live .story__track { height: auto; }
+  .story.is-live .story__stage { position: static; height: auto; min-height: 0; display: block; padding: 0; }
+  .story.is-live .story__canvas { height: auto; aspect-ratio: 16 / 9; }
+  .story.is-live .story__caps { display: grid; gap: 20px; min-height: 0; margin-top: 24px; }
+  .story.is-live .story__cap, .story.is-live .story__cap.is-gone { position: static; opacity: 1; transform: none; filter: none; }
+  .figure, .shot, .step, .note, .device, .tile, .table { break-inside: avoid; }
 }

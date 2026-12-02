@@ -7,7 +7,7 @@
 <title>Firmware — FallSentry</title>
 <meta name="description" content="FallSentry firmware: a Zephyr gateway on the nRF7002 DK with signed over-the-air updates and Memfault device management, and three Bluetooth nodes for radar, light and voice.">
 <meta name="color-scheme" content="light dark">
-<link rel="stylesheet" href="assets/site.css?v=6267baed69">
+<link rel="stylesheet" href="assets/site.css?v=bc0cd538d0">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -74,7 +74,7 @@
       <figcaption>The gateway seen from a phone after an early update: the new image runs and is confirmed, the previous one is kept in the second slot. nRF Device Manager, October 2026; screen capture.</figcaption>
     </figure>
     <div class="deep">
-      <p class="source">Gateway versions went from 0.3.0 to 0.3.35; both gateways run 0.3.35. The Hub installer (package 2123d876) carries 18 release images.</p>
+      <p class="source">Gateway versions went from 0.3.0 to 0.3.35; both gateways run 0.3.35. The Hub installer (built from commit cd1d54c) carries 18 release images.</p>
     </div>
   </div>
 </section>
@@ -108,7 +108,7 @@
         <figcaption>One heartbeat from the first gateway in Memfault, sent at 19:54 on November 28 (the report gives times in UTC). On firmware 0.3.28: 44,071 radar frames in 59 minutes, 6.89% CPU, and Wi-Fi and Bluetooth connected for the whole report. Screen capture, cropped to the report.</figcaption>
       </figure></li>
       <li class="shot-card" aria-roledescription="slide"><figure>
-        <div class="shot-card__img"><img src="media/memfault-reboots.jpg" width="1402" height="627" loading="lazy" alt="Memfault's list of restarts for one gateway: each with the time, a reason such as Software Reset, Stack Overflow, Pin Reset or Hardware Watchdog, and the firmware version, from 0.3.5 to 0.3.10."></div>
+        <div class="shot-card__img"><img src="media/memfault-reboots.jpg" width="1402" height="627" loading="lazy" alt="Memfault's list of restarts for one gateway: each with the time, a reason such as Software Reset, Stack Overflow, Pin Reset or Hardware Watchdog, and the firmware version, from 0.3.5 to 0.3.10, with one restart on the 0.3.99 test image."></div>
         <figcaption>Every restart of the first gateway, with its reason and firmware, as of November 10, 2026. Most came on November 2 while versions 0.3.5 to 0.3.10 were being tried. Screen capture, cropped.</figcaption>
       </figure></li>
       <li class="shot-card" aria-roledescription="slide"><figure>
@@ -140,17 +140,17 @@
     <ul class="gallery__track">
       <li class="device-card device-card--text card--radar" aria-roledescription="slide"><div class="device-card__text">
         <h3>Radar node</h3>
-        <p>Reads the TI IWRL6432 radar over UART at 500,000 baud: its points and the tracks its chip follows. Sends about 12 frames a second to the gateway.</p>
+        <p>Reads the TI IWRL6432 radar over UART at 500,000 baud: its points and the tracks its chip follows. Sends about 12.5 frames a second to the gateway.</p>
         <p class="parts">3,441 lines of firmware</p>
       </div></li>
       <li class="device-card device-card--text card--lamp" aria-roledescription="slide"><div class="device-card__text">
         <h3>Light node</h3>
-        <p>Drives a 30-LED strip with eight effects it draws itself, from one 7- or 13-byte command. Every command is answered; in 11 measured commands, 106 to 204 ms from the Hub to the reply.</p>
+        <p>Drives 56 LEDs in eight groups of seven with eight effects it draws itself, from one 7- or 13-byte command. Every command is answered; in 11 commands measured on November 16, on the earlier 30-LED strip, 106 to 204 ms from the Hub to the reply.</p>
         <p class="parts">1,209 lines of firmware</p>
       </div></li>
       <li class="device-card device-card--text card--voice" aria-roledescription="slide"><div class="device-card__text">
         <h3>Speaker node</h3>
-        <p>Streams its microphone up and the voice down over the same Bluetooth link, through the gateway. It waits for 300 ms of sound before speaking, to reduce gaps when a packet arrives late.</p>
+        <p>Streams its microphone up and the voice down over the same Bluetooth link, through the gateway. The sound over that link still broke up at times, so since November 30 the demonstration Hub has taken it over USB instead. It waits for 300 ms of sound before speaking, to reduce gaps when a packet arrives late.</p>
         <p class="parts">2,207 lines of firmware</p>
       </div></li>
       <li class="device-card device-card--text card--link" aria-roledescription="slide"><div class="device-card__text">
@@ -172,6 +172,6 @@
 <p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
 <p>Numbers on this site are counted from the project itself: source code at commit 4fe4069, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
 </div></footer>
-<script src="assets/site.js?v=45c0dfefc8" defer></script>
+<script src="assets/site.js?v=4ed311332f" defer></script>
 </body>
 </html>
