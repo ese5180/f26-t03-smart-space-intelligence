@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-02T13:58-05:00",
+ "generated": "2026-12-02T14:40-05:00",
  "commit": "ecf2244",
  "code": {
   "total_lines": 98963,
@@ -333,7 +333,13 @@
    "live": 6,
    "of": 7,
    "replay": 7,
-   "date": "2026-11-04"
+   "date": "2026-11-04",
+   "alert_from_s": 64.9,
+   "alert_to_s": 69.0,
+   "late_fall": 2,
+   "late_check_s": 62.6,
+   "late_floor_s": 6.0,
+   "late_check_after_floor_s": 56.6
   },
   "demo_day_fall": {
    "date": "2026-12-01",
@@ -344,14 +350,23 @@
    "cleared_s": 79.4
   },
   "alert_messages": {
-   "from": "2026-11-28T17:46",
+   "from": "2026-11-28T17:46:46.498",
    "to": "2026-12-02T03:00",
    "alerts": 23,
    "within_5_s": 23,
    "median_s": 0.42,
    "max_s": 1.13,
    "failed": 2,
-   "failed_date": "2026-12-01"
+   "failed_date": "2026-12-01",
+   "min_s": 0.23,
+   "reminders": 1,
+   "reminder_date": "2026-11-29",
+   "retry_s": [
+    10,
+    30,
+    60
+   ],
+   "reminder_min": 5
   },
   "saleae_alert": {
    "date": "2026-11-14",
@@ -371,6 +386,16 @@
    "drop_pct": 2.6,
    "target_pct": 10,
    "volts": 5.0
+  },
+  "gateway_watchdog": {
+   "date": "2026-11-02",
+   "times": [
+    "17:57",
+    "18:08"
+   ],
+   "minutes": 3,
+   "test_version": "0.3.99",
+   "back_to": "0.3.5"
   }
  }
 }
