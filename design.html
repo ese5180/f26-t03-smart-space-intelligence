@@ -7,7 +7,7 @@
 <title>System Design — FallSentry</title>
 <meta name="description" content="Follow a radar reading from a room node to the Hub and see how the room responds.">
 <meta name="color-scheme" content="light dark">
-<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="stylesheet" href="assets/site.css?v=7769b1507e">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -136,6 +136,52 @@
     </ul>
     <div class="deep">
       <p class="source">Project README, Concept Refinement software and security requirements, Hub documentation and gateway update results.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="hardware-validation">
+  <div class="wrap">
+    <h2 class="headline" id="hardware-validation" data-index="Hardware checks">Hardware requirements, measured.</h2>
+    <p class="lede">Each row gives the target from the project README, how we tested it, and whether the result met the target.</p>
+    <table class="table table--stack">
+      <thead><tr><th scope="col">Requirement</th><th scope="col">How we tested it</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">HRS-02. The radar node reports at 12.5 frames a second.</th><td data-label="How we tested it">The gateway counts every radar frame it receives and reports the count to Memfault once an hour. We read Gateway 1’s report ending November 28, 19:54, on firmware 0.3.28.</td><td data-label="Result"><strong>Met.</strong> 44,071 frames in 58.8 minutes: 12.50 a second. Wi-Fi and Bluetooth stayed connected for the whole report. <a href="firmware.html#mf-title">The report in Memfault</a></td></tr>
+        <tr><th scope="row">HRS-06. The light node drives the WS2812B strip through a 330 Ω series resistor. In the Closed Loop test, one ALERT command flashes it red three times: six frames, 500 ± 25 ms apart.</th><td data-label="How we tested it">A Saleae Logic 8 on the strip’s data input, after the resistor, sampling at 25 MS/s on November 14. We decoded all 30 pixels in every frame.</td><td data-label="Result"><strong>Met.</strong> 6 frames of 720 bits, each with the expected pixels lit. Intervals 499.308 to 500.076 ms, never more than 0.7 ms from 500 ms. The bench strip had 30 LEDs, half the 2 m, 60-LED strip in the requirement.</td></tr>
+        <tr><th scope="row">Closed Loop power target. In System OFF, the light node draws at least 10% less standby current than in System ON.</th><td data-label="How we tested it">A Nordic PPK2 as the only 5.0 V supply, with USB, the strip and the logic analyzer disconnected. Mean current over the same 3–8 s idle window in both builds.</td><td data-label="Result"><strong>Not met.</strong> 3.079 mA in System ON and 2.999 mA in System OFF: 2.6% lower, against a 10% target. Most of the current came from the rest of the XIAO board, not the chip. <a href="#power-bench">The bench test</a></td></tr>
+        <tr><th scope="row">HRS-07. The gateway keeps a second firmware image in its 8 MB external flash, so an update arrives while the old firmware runs.</th><td data-label="How we tested it">Bluetooth updates from the Hub to Gateway 2: 0.3.26 → 0.3.27 on November 27, and 0.3.34 → 0.3.35 on November 29.</td><td data-label="Result"><strong>Met.</strong> Wi-Fi stayed up during the 114 s image transfer, then the gateway restarted on the new image: 4 min 36 s and 5 min 43 s from start to confirmed. Eight nodes per gateway, also in HRS-07, was not tested. <a href="firmware.html#gw-title">Update results</a></td></tr>
+      </tbody>
+    </table>
+    <figure class="shot shot--full">
+      <img src="media/bench-alert-waveform.png" width="1870" height="951" loading="lazy" alt="Plot of the light node’s data line after one ALERT command: six frame starts, red and off in turn, with intervals from 499.308 to 500.076 ms, and below it the first 36 microseconds of the first frame’s bit pattern.">
+      <figcaption>The strip’s data line after one ALERT command. Drawn from the logic analyzer’s exported transitions in <code>validation/hil-3.7/saleae-alert/</code>, which also holds the capture file and the decoded result.</figcaption>
+    </figure>
+    <figure class="shot shot--full">
+      <img src="media/bench-standby-current.png" width="1689" height="969" loading="lazy" alt="Two current traces at 5.0 V over 22 seconds. System ON: mean 3.079 mA from 3 to 8 seconds. System OFF: mean 2.999 mA. Each shows a rise when the D3 button wakes the board.">
+      <figcaption>Light-node current from the PPK2, in 100 ms averages: System ON above, System OFF below, with the 3–8 s window shaded. Drawn by the team’s script in <code>validation/hil-3.7/ppk2/tools/</code> from the PPK2 captures.</figcaption>
+    </figure>
+    <div class="deep">
+      <p class="source">Requirement IDs from the project README, Concept Refinement. Bench tests: <code>validation/hil-3.7/</code>, November 14, with each test’s requirement, procedure and result. Memfault heartbeat and gateway update logs as on the Firmware page.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="software-validation">
+  <div class="wrap">
+    <h2 class="headline" id="software-validation" data-index="Software checks">Software requirements, measured.</h2>
+    <p class="lede">The same three questions for the software. Times come from the Hub’s own timeline unless a row says otherwise.</p>
+    <table class="table table--stack">
+      <thead><tr><th scope="col">Requirement</th><th scope="col">How we tested it</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">SRS-04. Someone read on the floor outside the bed and sofa is asked if they are OK at 20 s, and staff are alerted at 60 s if no one answers.</th><td data-label="How we tested it">Staged falls with the Hub running live: seven by one team member onto a mat on November 4, and one at Demo Day on December 1.</td><td data-label="Result"><strong>Partly met.</strong> At Demo Day the Hub read the person on the floor at 20:57:16.6, asked at +20.0 s, alerted staff at +60.0 s and stood down at +79.4 s when the person said they were fine. On November 4 it asked all seven times, but one fall was asked late and not alerted live. <a href="hub.html#rules-title">The rules and screens</a>, <a href="demo.html#falls-title">the seven falls</a></td></tr>
+        <tr><th scope="row">SRS-05. A staff alert leaves the Hub within 5 s of the decision, works without the Internet, and repeats until someone acknowledges it.</th><td data-label="How we tested it">Every staff alert from November 28, 17:46, when the Hub first logged a staff message, to December 2, 03:00, paired with the message that followed it.</td><td data-label="Result"><strong>Partly met.</strong> All 23 messages left within 5 s: median 0.42 s, longest 1.13 s. Not met: there is no path without the Internet and no repeat. On December 1, 2 room-silence messages could not reach the push service and were not sent again.</td></tr>
+        <tr><th scope="row">SRS-08. Firmware updates are signed, run once as a test, and confirm themselves only after a healthy start.</th><td data-label="How we tested it">Gateway update tests on October 24 with images made to fail, then the Bluetooth updates in the hardware table.</td><td data-label="Result"><strong>Met for the gateway.</strong> An image signed with another key and a team-signed image with 16 corrupted bytes were both rejected, and the running firmware stayed. An image built without self-confirmation ran once, and the next reset restored the previous one. <strong>Not met for the radar node</strong>, which still updates through a USB bootloader without a signature.</td></tr>
+        <tr><th scope="row">SRS-09. Before a pilot, at least 95% of rehearsed falls alert within 60 s, with at most one false staff alert per room per week.</th><td data-label="How we tested it">Seven falls by one person onto a mat in one room on November 4. No room has yet run for a week of daily use.</td><td data-label="Result"><strong>Not met.</strong> 6 of 7 alerted live, 86%. A replay of the same recordings with later code alerts all 7, but the rules were tuned on them, so it is not an independent test. False alerts per room per week were not measured.</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="source">Requirement IDs from the project README, Concept Refinement. Demo Day and staff messages: the Hub’s timeline, read up to December 2, 03:00. Update tests: project README, “Update tests (October 24, 2026)”, and the radar node’s status under SEC-04. November 4 falls as on the Demo page.</p>
     </div>
   </div>
 </section>

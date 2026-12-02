@@ -1132,6 +1132,15 @@ html.js .deep:not(.is-open) > .deep__in { visibility: hidden; transition: visibi
   .page-index { justify-content: flex-start; }
   .table { font-size: 15px; display: block; overflow-x: auto; }
   .table th, .table td { padding: 12px 12px; }
+  /* Three long text columns are too narrow on a phone: each row becomes a card, cells labelled from data-label. */
+  .table--stack { overflow: visible; }
+  .table--stack tbody, .table--stack tr, .table--stack tbody th, .table--stack td { display: block; }
+  .table--stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .table--stack tbody tr { padding: 18px 16px; border-top: 1px solid color-mix(in srgb, var(--hairline) 60%, transparent); }
+  .table--stack tbody tr:first-child { border-top: 0; }
+  .table--stack tbody th, .table--stack td { padding: 0; border-top: 0; }
+  .table--stack td { margin-top: 12px; }
+  .table--stack td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 13px; font-weight: 700; color: var(--graphite); }
   ol.body > li { padding-left: 50px; }
   .steps { grid-template-columns: minmax(0, 1fr); }
   .step, .step + .step { padding: 24px; }
