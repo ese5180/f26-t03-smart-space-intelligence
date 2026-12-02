@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="radar">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engineering — FallSentry</title>
+<meta name="description" content="How FallSentry was built: hundreds of hours of radar recordings, problems found and measured, the commit history, automated tests and a code review whose fixes were reviewed again.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html" aria-current="page">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night" data-tone="night" aria-labelledby="eng-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="display" id="eng-title">How we built it.</h1>
+    <p class="lede">Record a real room first. Write the rule. Replay the hard cases through it. Then do it again. Every number on this page is counted from the project itself.</p>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="data-title">
+  <div class="wrap">
+    <h2 class="headline" id="data-title" data-index="Data">Data first.</h2>
+    <p class="lede">The Hub saves the live radar it receives. We picked recordings of hard cases and played them back through the Hub at real speed to try changes to the rules before using them.</p>
+    <div class="numbers">
+      <div class="figure-row">
+        <div class="figure-row__value">345.4<small>hours</small></div>
+        <p class="figure-row__text">of live radar recorded<span>15,005,941 frames in 285 recordings, on 28 different days from October 30 to December 2.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">61.6<small>hours</small></div>
+        <p class="figure-row__text">of camera reference recordings, for labels<span>1,642,372 reference rows marking where people were and how they stood, from a camera beside the radar while we collected data. The product has no camera.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">237,478</div>
+        <p class="figure-row__text">training rows for our own “is this a person?” model<span>148 decision trees over 79 features of each radar track. It helps remove tracks the radar leaves behind after someone walks out. Trained and evaluated; off by default.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">673</div>
+        <p class="figure-row__text">saved replay and evaluation results<span>From testing changes to tracking, posture and the fall rules against recordings, plus 65 training runs of the person model.</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="solved-title">
+  <div class="wrap">
+    <h2 class="headline" id="solved-title" data-index="Problems">Problems we found.</h2>
+    <p class="lede">Each one was found in testing and measured. Most are fixed; where we only worked around one, we say so.</p>
+    <div class="numbers">
+      <div class="figure-row">
+        <div class="figure-row__value">34 → 0</div>
+        <p class="figure-row__text">dropped links between the gateway and the Hub<span>With the speaker node streaming its microphone, one slow Wi-Fi send made the gateway close its link to the Hub: 34 times in 7 h 55 min on firmware 0.3.18. Gateway 0.3.20 sends the rest of the batch on the next round instead: zero in the next hour, on the same gateway.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">515 → 0</div>
+        <p class="figure-row__text">gaps in the speaker’s voice, in one test<span>Across 10 freshly made replies, each gap 20 ms of silence. Turning off the gateway’s Wi-Fi power saving cut them to 113. A speaker build that buffers 300 ms before it starts, together with a matching Hub update, cut them to zero; stored phrases still had 3 gaps in that run.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value figure-row__value--long">20 of 22</div>
+        <p class="figure-row__text">everyday requests raised an urgent alert, before the fix<span>In a fixed set of 22 requests said after the wake word, such as “帮我查一下明天的天气” (“help me check tomorrow’s weather”) or “help me set a timer”, the first rules took 20 as calls for help. After the fix, only a clear call for help, such as pain, a fall, not being able to get up or asking for a nurse, alerts at once; a vaguer “help me” is answered as a request or asked about first. The fix passed a second review; the 22 requests were not run again as one test.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">2 s</div>
+        <p class="figure-row__text">of missing radar used to make the Hub drop a floor case<span>If the radar lost someone who had just gone down, or frames stopped for two seconds, the Hub dropped the case before it asked. Now it tries to keep an open floor case through gaps in the data, even when the person’s position is unknown, and closes it by its usual rules: a confirmation, the person seen up, or an alert.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">52 dB</div>
+        <p class="figure-row__text">difference in received Bluetooth signal, in one test: found, worked around<span>The PC could not find Gateway 2 for a wireless update. On the same desk, Gateway 2 received Gateway 1 at -99 dBm, while the PC received Gateway 1 at -47 dBm. We did not fix the board; moved next to the PC, Gateway 2 took the next Bluetooth update in 4:36.</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="iter-title">
+  <div class="wrap">
+    <h2 class="headline" id="iter-title" data-index="Iteration">Around and around.</h2>
+    <p class="lede">Small changes, each one checked, many times over.</p>
+    <div class="numbers">
+      <div class="figure-row">
+        <div class="figure-row__value">916</div>
+        <p class="figure-row__text">commits<span>From September 21 to November 30, on 34 different days.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value figure-row__value--long">0.3.0 → 0.3.35</div>
+        <p class="figure-row__text">gateway firmware versions built<span>Both gateways run 0.3.35, each updated over Bluetooth. Each image is signed with the team’s key, so the gateway’s bootloader only accepts our own images. The Hub installer (package 2123d876) carries 18 release images.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">57</div>
+        <p class="figure-row__text">saved Hub package builds<span>Each one built from a single commit, with a list of every file’s size and checksum.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">268</div>
+        <p class="figure-row__text">review requests<span>245 of them asked for a second look at a fix.</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="code-title">
+  <div class="wrap">
+    <h2 class="headline" id="code-title" data-index="Code and tests">98,963 lines.</h2>
+    <p class="lede">Code, tests and build scripts we wrote, at commit ecf2244. Libraries we use are counted separately, on the <a href="credits.html">Credits</a> page.</p>
+    <table class="table" data-bars="2">
+      <thead><tr><th scope="col">Part</th><th scope="col" class="num">Files</th><th scope="col" class="num">Lines</th></tr></thead>
+      <tbody>
+        <tr><td>Hub (Python)</td><td class="num">65</td><td class="num">29,732</td></tr>
+        <tr><td>Hub web app</td><td class="num">32</td><td class="num">11,438</td></tr>
+        <tr><td>Hub tests</td><td class="num">100</td><td class="num">40,302</td></tr>
+        <tr><td>Gateway firmware</td><td class="num">43</td><td class="num">4,820</td></tr>
+        <tr><td>Radar node firmware</td><td class="num">24</td><td class="num">3,441</td></tr>
+        <tr><td>Light node firmware</td><td class="num">17</td><td class="num">1,209</td></tr>
+        <tr><td>Speaker node firmware</td><td class="num">15</td><td class="num">2,207</td></tr>
+        <tr><td>Shared firmware headers</td><td class="num">2</td><td class="num">578</td></tr>
+        <tr><td>Windows installer</td><td class="num">9</td><td class="num">1,937</td></tr>
+        <tr><td>Continuous integration</td><td class="num">6</td><td class="num">588</td></tr>
+        <tr><td>Validation programs</td><td class="num">16</td><td class="num">1,439</td></tr>
+        <tr><td>Early monitor tool and Hub launch scripts</td><td class="num">4 + 5</td><td class="num">559 + 713</td></tr>
+      </tbody>
+    </table>
+    <div class="numbers">
+      <div class="figure-row">
+        <div class="figure-row__value">2,851</div>
+        <p class="figure-row__text">tests passing in a full run of the Hub suite<span>The full run at commit ecf2244: 2,851 passed, 48 skipped and 2 expected failures, none failed.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">2,894</div>
+        <p class="figure-row__text">test functions in the Hub’s Python tests<span>Plus 25 test files for the web app.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">41</div>
+        <p class="figure-row__text">property tests<span>Each one generates its own cases, such as random tracks, gaps and timings, and checks that a rule still holds: 40 cases each by default, 300 in stress runs.</span></p>
+      </div>
+      <div class="figure-row">
+        <div class="figure-row__value">58</div>
+        <p class="figure-row__text">Zephyr test cases in the firmware source<span>For the gateway, radar node and light node.</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="review-title">
+  <div class="wrap">
+    <h2 class="headline" id="review-title" data-index="Review">Reviewed, then reviewed again.</h2>
+    <p class="lede">We went through the whole Hub and all four firmwares looking for anything that could miss a fall, raise a false alarm or stop the Hub. Fixes went back for a second review.</p>
+    <table class="table" data-bars="1,2">
+      <thead><tr><th scope="col">How serious</th><th scope="col" class="num">Found</th><th scope="col" class="num">Fixed and re-reviewed</th><th scope="col" class="num">Still open</th><th scope="col" class="num">Kept as designed</th></tr></thead>
+      <tbody>
+        <tr><td>Highest priority: could affect an alert, stop the Hub or harm a device</td><td class="num">30</td><td class="num">28</td><td class="num">2</td><td class="num">0</td></tr>
+        <tr><td>A feature that did not work or gave a wrong result</td><td class="num">58</td><td class="num">51</td><td class="num">7</td><td class="num">0</td></tr>
+        <tr><td>An edge case or a rough corner</td><td class="num">62</td><td class="num">58</td><td class="num">4</td><td class="num">0</td></tr>
+        <tr><td>Tidiness and small speed-ups</td><td class="num">34</td><td class="num">26</td><td class="num">6</td><td class="num">2</td></tr>
+        <tr><td><strong>All</strong></td><td class="num"><strong>184</strong></td><td class="num"><strong>163</strong></td><td class="num"><strong>19</strong></td><td class="num"><strong>2</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="source">“Fixed and re-reviewed” means the change passed a second review of the code. For 30 of those, the record says the check was done in code or on the computer only, without the devices. Of the 19 still open, 5 have a fix installed whose second review has not passed.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="how-we-counted" aria-labelledby="count-title">
+  <div class="wrap">
+    <h2 class="headline" id="count-title" data-index="How we counted">How we counted.</h2>
+    <div class="deep">
+      <div class="body" data-fold>
+        <p><strong>Code.</strong> Physical lines (blank and comment lines included) of code, test and build/config files: .c .cmd .conf .css .h .html .iss .js .mjs .overlay .ps1 .py .sh .yaml .yml and Kconfig. Not counted: documentation, data, images, the bundled three.js library and other third-party code. Counted at commit ecf2244.</p>
+        <p><strong>Tests.</strong> Test functions are counted from the source (Python AST: functions named test_*; @given decorators; Zephyr ZTEST cases). The full run is a complete run of the Hub suite with python -m unittest discover, as the Hub&#x27;s README describes. The full run of 2,851 was made at commit ecf2244, the commit the code on this page is counted at; the 48 skipped tests need the voice assistant’s own Python packages (numpy, scipy, torch) or the right to create symbolic links on Windows.</p>
+        <p><strong>Radar hours.</strong> Radar frames from a live radar node that the Hub saved, from October 30 to December 2, 03:00. Time is added between two frames of the same recording only when they are at most 5 seconds apart, so pauses and gaps do not count. Of the Hub’s 383 recording files, 285 hold radar frames; 97 are from the second gateway, which had no radar node, and 1 is an early capture in another format. Days are the calendar days that have at least one frame.</p>
+        <p><strong>Camera reference.</strong> Rows written while a camera recorded next to the radar, timed the same way. The camera was for training and testing only.</p>
+        <p><strong>Speech events.</strong> Entries the Hub logged each time it heard speech and decided what it meant, from November 19 to December 2. They include phrases it could not make out.</p>
+        <p><strong>Issues.</strong> Each issue from the code review is classed one by one from its record: fixed and re-reviewed when a second review passed it; still open otherwise; kept as designed when we decided not to change it. New issues are added as they are found, so the totals are as of this snapshot.</p>
+        <p><strong>Disconnects.</strong> The Hub’s own log for one gateway on November 22: 13:00–20:55 on firmware 0.3.18, then 21:00–22:00 on 0.3.20.</p>
+        <p><strong>Staged falls.</strong> Seven falls by one person in one room onto a mat on November 4. The Hub asked in all seven and generated six staff alerts that evening. A later replay of those same recordings, with code tuned on them, alerted in all seven.</p>
+        <p><strong>Sizes.</strong> From the installer’s own file list (package 2123d876, built November 26): 21,312 files, 14.6 GB, where 1 GB is 10⁹ bytes.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

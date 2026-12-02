@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="spectrum">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System Design — FallSentry</title>
+<meta name="description" content="Follow a radar reading from a room node to the Hub and see how the room responds.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html" aria-current="page">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night page-hero--media" data-tone="night" aria-labelledby="design-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 id="design-title" class="headline">From radar to room response.</h1>
+    <p class="lede">The radar node sees movement and height. The Hub reads those signals, checks in by voice and shows staff which room needs attention.</p>
+    <figure class="figure body">
+      <svg viewBox="0 0 430 442" role="img" aria-labelledby="room-diagram-title room-diagram-desc">
+        <title id="room-diagram-title">Hardware and links in the room prototype</title>
+        <desc id="room-diagram-desc">The radar node sends tracking data over Bluetooth Low Energy. The speaker node sends microphone audio and plays replies. The light node takes lighting commands. The gateway joins all three to the Hub over Wi-Fi.</desc>
+        <g fill="var(--mist)" stroke="var(--hairline)" stroke-width="1.5">
+          <rect x="8" y="8" width="180" height="82" rx="12"/>
+          <rect x="8" y="119" width="180" height="82" rx="12"/>
+          <rect x="8" y="230" width="180" height="82" rx="12"/>
+          <rect x="258" y="119" width="164" height="82" rx="12"/>
+          <rect x="258" y="330" width="164" height="78" rx="12"/>
+        </g>
+        <g fill="none" stroke="var(--graphite)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M188 49H220V146H258m-6-5 6 5-6 5"/>
+          <path d="M188 160H258m-6-5 6 5-6 5m-58-10-6 5 6 5"/>
+          <path d="M188 271H220V174H258m-64 92-6 5 6 5"/>
+          <path d="M340 201V330m-5-6 5 6 5-6m-10-117 5-6 5 6"/>
+        </g>
+        <g fill="var(--ink)" font-family="system-ui,sans-serif" font-size="17" font-weight="600">
+          <text x="22" y="35">Radar node</text>
+          <text x="22" y="146">Speaker node</text>
+          <text x="22" y="257">Light node</text>
+          <text x="271" y="146">Gateway</text>
+          <text x="271" y="357">Hub</text>
+        </g>
+        <g fill="var(--graphite)" font-family="system-ui,sans-serif" font-size="13">
+          <text x="22" y="57">TI radar → UART</text><text x="22" y="75">→ XIAO nRF52840</text>
+          <text x="22" y="168">XIAO Sense microphone</text><text x="22" y="186">Amp and speaker output</text>
+          <text x="22" y="279">XIAO Sense → LED driver</text><text x="22" y="297">→ WS2812B strip</text>
+          <text x="271" y="168">nRF5340 Bluetooth</text><text x="271" y="186">+ nRF7002 Wi-Fi</text>
+          <text x="271" y="379">Windows PC</text><text x="271" y="396">Care rules and voice</text>
+          <text x="234" y="106" text-anchor="middle">BLE</text>
+          <text x="350" y="268">Wi-Fi</text>
+        </g>
+      </svg>
+      <figcaption class="source">Prototype wiring and links synthesized from the project README, the gateway transport and the radar, light and speaker firmware.</figcaption>
+    </figure>
+    <div class="deep">
+      <p class="body">Our room prototype brings together a radar node, a light node, a speaker node and a gateway. The Hub runs on a Windows PC on the site network.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="care-flow-title">
+  <div class="wrap">
+    <h2 id="care-flow-title" data-index="Care flow" class="headline">What happens after a fall?</h2>
+    <ol class="body">
+      <li>The radar tracks points in the room. Its node sends track position and height through the gateway.</li>
+      <li>The Hub follows the track and reads posture. A drawn bed or sofa area changes which care timers apply. It never decides posture by itself.</li>
+      <li>If someone stays on the floor, the speaker node asks if they are OK and the light node pulses amber. The Hub handles speech on the PC.</li>
+      <li>If the concern goes unanswered, the Hub raises a staff alert and the light node flashes red. The gateway reports care counters and alerts to Memfault.</li>
+    </ol>
+    <a class="more" href="demo.html">See the system in action</a>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="radio-title">
+  <div class="wrap">
+    <h2 id="radio-title" data-index="Radios" class="headline">Two radios, two jobs.</h2>
+    <div class="body">
+      <h3 class="title">Bluetooth Low Energy inside the room</h3>
+      <p>The three small nodes use the Bluetooth radios already on their boards. They send different streams to one gateway, so each node needs only a room-length link. Audio shares that link with radar, which makes queueing and reconnect behavior part of the design.</p>
+      <h3 class="title">Wi-Fi from the room to the site PC</h3>
+      <p>The gateway carries node traffic over the site's network to the Hub. That lets the PC run the models and the dashboard without putting a full computer in each node. The same gateway has a route to Memfault for fleet health and updates.</p>
+      <p>We would keep this split for the room prototype. The next design question is how the links hold up across rooms and under simultaneous voice and radar traffic. The prototype showed why the gateway needs to handle backpressure and reconnection explicitly.</p>
+    </div>
+    <a class="more" href="firmware.html">Explore the firmware and fleet</a>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="power-title">
+  <div class="wrap">
+    <h2 id="power-title" data-index="Power" class="headline">Power, estimated and measured.</h2>
+    <p class="lede">The design budget applies datasheet currents to expected use at 5 V. The bench test measures the light node on its own.</p>
+    <table class="table" data-bars="1,2">
+      <thead><tr><th scope="col">Device</th><th scope="col" class="num">Typical</th><th scope="col" class="num">Worst average</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Radar node</th><td class="num">0.17 W</td><td class="num">0.26 W</td></tr>
+        <tr><th scope="row">Light node</th><td class="num">0.23 W</td><td class="num">0.64 W</td></tr>
+        <tr><th scope="row">Speaker node</th><td class="num">0.013 W</td><td class="num">0.028 W</td></tr>
+        <tr><th scope="row">Gateway</th><td class="num">0.07 W</td><td class="num">0.18 W</td></tr>
+        <tr><th scope="row">Planned room kit</th><td class="num">0.88 W</td><td class="num">2.00 W</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="small">The planned room kit uses two radar nodes, two light nodes, a speaker node and a gateway. Totals use the underlying estimates before rounding and exclude the shared PC. Worst average is a duty-cycle estimate. Peak draw is a separate calculation.</p>
+      <p class="source">Power budget inputs: <a href="https://www.ti.com/lit/ds/symlink/iwrl6432.pdf">IWRL6432</a>, p. 26, Table 7-11; <a href="https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf">WS2812B</a>, saved budget datasheet p. 3, LED Characteristics; <a href="https://docs.nordicsemi.com/bundle/ps_nrf7002/page/chapters/power.html">nRF7002 PS v1.3</a>, p. 39, Table 20. Speaker estimate uses nRF52840 PS v1.11, pp. 78, 80 and 157, plus WMM7035DTTJ0, p. 3, Normal Mode Electrical Specifications, and MAX98357A, p. 4, Electrical Characteristics.</p>
+      <h3 class="title" id="power-bench">Light-node standby on the bench</h3>
+      <p class="body">Using a Nordic PPK2 as the only 5.0 V supply, we measured 3.079 mA in System ON and 2.999 mA in System OFF. USB, the strip and the logic analyzer were disconnected. We averaged the same quiet interval before pressing the wake button. Standby fell 2.6%, short of our 10% target. The chip already drew very little in standby. Most of the current at the 5 V input came from the rest of the XIAO board.</p>
+      <p class="source">Project README, Closed Loop Development, and the PPK2 procedure and measurements in <code>validation/hil-3.7/ppk2/</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="hardware-requirements">
+  <div class="wrap">
+    <h2 class="headline" id="hardware-requirements" data-index="Hardware">Hardware requirements.</h2>
+    <ul class="body">
+      <li>Mount the radar where it can see the floor, including immediately below the sensor. Verify coverage with room furniture in place.</li>
+      <li>Give the resident an audible check-in and visible alert states. Keep the lights and speaker within the room's power budget.</li>
+      <li>Use mains-powered nodes with matching signal levels and a gateway that can hold an update image alongside the running image.</li>
+    </ul>
+    <div class="deep">
+      <p class="source">Project README, Concept Refinement hardware requirements, updated here for the separate speaker node.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="software-requirements">
+  <div class="wrap">
+    <h2 class="headline" id="software-requirements" data-index="Software">Software requirements.</h2>
+    <ul class="body">
+      <li>Base posture on radar measurements and use bed and sofa zones to select care timers. Keep stale readings separate from a reported empty room.</li>
+      <li>Check in before escalating an unanswered floor concern. Attach the room and concern type to staff alerts.</li>
+      <li>Process radar and voice locally. Send device health and care-event summaries to Memfault. Confirm gateway images only after a healthy boot.</li>
+    </ul>
+    <div class="deep">
+      <p class="source">Project README, Concept Refinement software and security requirements, Hub documentation and gateway update results.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

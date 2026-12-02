@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="link">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source &amp; Build — FallSentry</title>
+<meta name="description" content="Find each firmware and software component, understand the code counts and reproduce the build.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html" aria-current="page">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night" data-tone="night" aria-labelledby="source-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="headline" id="source-title">How FallSentry is built.</h1>
+    <p class="lede">Firmware lives with the Hub, dashboard, tests and installer in one project. Follow the directories below from the device to the PC.</p>
+    <a class="more" href="https://github.com/ese5180/f26-t03-smart-space-intelligence">Open the team repository</a>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="tree-title">
+  <div class="wrap">
+    <h2 class="headline" id="tree-title" data-index="Source tree">The source tree.</h2>
+    <p class="lede">98,963 lines of project code, tests and build or configuration scripts at <code>ecf2244</code>.</p>
+    <table class="table" data-bars="1">
+      <thead><tr><th scope="col">Directory</th><th scope="col" class="num">Lines</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>software/hub/s2i_hub</code><br>Care rules, services and local voice</th><td class="num">29,732</td></tr>
+        <tr><th scope="row"><code>software/hub/web</code><br>Room dashboard and controls</th><td class="num">11,438</td></tr>
+        <tr><th scope="row"><code>software/hub/tests</code><br>Hub and web app tests</th><td class="num">40,302</td></tr>
+        <tr><th scope="row"><code>firmware/gateway</code><br>Radio bridge, fleet and updates</th><td class="num">4,820</td></tr>
+        <tr><th scope="row"><code>firmware/radar_node</code><br>Radar frames and Bluetooth</th><td class="num">3,441</td></tr>
+        <tr><th scope="row"><code>firmware/light_node</code><br>Lighting, alerts and Bluetooth</th><td class="num">1,209</td></tr>
+        <tr><th scope="row"><code>firmware/audio_node</code><br>Speaker node audio over Bluetooth</th><td class="num">2,207</td></tr>
+        <tr><th scope="row"><code>firmware/common</code><br>Shared firmware headers</th><td class="num">578</td></tr>
+        <tr><th scope="row"><code>packaging/</code><br>Windows installer</th><td class="num">1,937</td></tr>
+        <tr><th scope="row"><code>.github/</code><br>Build and test workflows</th><td class="num">588</td></tr>
+        <tr><th scope="row"><code>validation/</code><br>Verification and lab tooling</th><td class="num">1,439</td></tr>
+        <tr><th scope="row"><code>software/monitor</code><br>Early gateway monitor</th><td class="num">559</td></tr>
+        <tr><th scope="row"><code>software/hub</code> (top level)<br>Hub launch and install scripts</th><td class="num">713</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="source">Physical lines including blank lines and comments. The count excludes documents, data files and bundled third-party code. <a href="engineering.html#how-we-counted">How we counted</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="firmware-build">
+  <div class="wrap">
+    <h2 class="headline" id="firmware-build" data-index="Gateway build">Build and sign a gateway image.</h2>
+    <ol class="body">
+      <li>Initialize the nRF Connect SDK v3.4.0 toolchain and select the gateway board target <code>nrf7002dk/nrf5340/cpuapp</code>.</li>
+      <li>Run <code>west build --sysbuild</code> with that board and <code>firmware/gateway</code> as the source directory. Pass the release application's configuration fragments with <code>EXTRA_CONF_FILE</code>, as listed in the gateway README.</li>
+      <li>Pass your authorized MCUboot signing configuration and the gateway sysbuild fragment with <code>SB_EXTRA_CONF_FILE</code>. Set the release version in <code>firmware/gateway/VERSION</code>. The installed bootloader must trust the key used to sign the update.</li>
+      <li>Use the generated signed application image for update testing. Record its build ID and checksum, exercise the test boot and confirm it only after the gateway is healthy.</li>
+    </ol>
+    <div class="deep">
+      <p class="body">For the radar, light and speaker nodes, build the respective application using its board configuration in the same SDK workspace. The radar's TI firmware and the XIAO firmware are separate components.</p>
+      <p class="source">Repository <code>firmware/gateway/README.md</code>, per-node CMake and board configuration, and the gateway firmware build and test workflow.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="hub-install">
+  <div class="wrap">
+    <h2 class="headline" id="hub-install" data-index="Hub install">Install the Hub on Windows.</h2>
+    <ol class="body">
+      <li>Get the team-supplied Windows release and its checksums. For the split installer, put the setup executable and its matching volume files together.</li>
+      <li>Verify the checksums, run setup and open the Hub from its desktop icon. The installer includes the runtimes and model files described in <a href="credits.html">Libraries &amp; Credits</a>.</li>
+      <li>On the site's network, open the dashboard and connect the gateway. Check the board and room shown in Devices before assigning it.</li>
+    </ol>
+    <div class="deep">
+      <p class="body">For a development install, use the environment and launch steps in <code>software/hub/README.md</code>. The Windows packaging process lives under <code>packaging/</code>.</p>
+      <p class="source">Release packaging scripts and the Windows distribution manifest for 2123d876.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

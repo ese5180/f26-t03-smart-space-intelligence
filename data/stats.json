@@ -1,0 +1,337 @@
+{
+ "generated": "2026-12-02T04:04-05:00",
+ "commit": "ecf2244",
+ "code": {
+  "total_lines": 98963,
+  "total_nonblank": 88279,
+  "files": 338,
+  "firmware_lines": 12255,
+  "tools_lines": 5236,
+  "firmware_test_lines": 1946,
+  "parts": [
+   {
+    "key": "hub_backend",
+    "label": "Hub backend (Python)",
+    "files": 65,
+    "lines": 29732,
+    "nonblank": 26842
+   },
+   {
+    "key": "hub_web",
+    "label": "Hub web app",
+    "files": 32,
+    "lines": 11438,
+    "nonblank": 10719
+   },
+   {
+    "key": "hub_tests",
+    "label": "Hub tests",
+    "files": 100,
+    "lines": 40302,
+    "nonblank": 34909
+   },
+   {
+    "key": "fw_gateway",
+    "label": "Gateway firmware",
+    "files": 43,
+    "lines": 4820,
+    "nonblank": 4540
+   },
+   {
+    "key": "fw_radar",
+    "label": "Radar node firmware",
+    "files": 24,
+    "lines": 3441,
+    "nonblank": 3000
+   },
+   {
+    "key": "fw_light",
+    "label": "Light node firmware",
+    "files": 17,
+    "lines": 1209,
+    "nonblank": 1027
+   },
+   {
+    "key": "fw_speaker",
+    "label": "Speaker node firmware",
+    "files": 15,
+    "lines": 2207,
+    "nonblank": 1902
+   },
+   {
+    "key": "fw_common",
+    "label": "Shared firmware headers",
+    "files": 2,
+    "lines": 578,
+    "nonblank": 519
+   },
+   {
+    "key": "packaging",
+    "label": "Windows installer",
+    "files": 9,
+    "lines": 1937,
+    "nonblank": 1840
+   },
+   {
+    "key": "ci",
+    "label": "Continuous integration",
+    "files": 6,
+    "lines": 588,
+    "nonblank": 535
+   },
+   {
+    "key": "validation",
+    "label": "Validation programs",
+    "files": 16,
+    "lines": 1439,
+    "nonblank": 1290
+   },
+   {
+    "key": "monitor",
+    "label": "Early monitor tool",
+    "files": 4,
+    "lines": 559,
+    "nonblank": 513
+   },
+   {
+    "key": "hub_other",
+    "label": "Hub launch scripts",
+    "files": 5,
+    "lines": 713,
+    "nonblank": 643
+   }
+  ],
+  "method": "Physical lines (blank and comment lines included) of code, test and build/config files: .c .cmd .conf .css .h .html .iss .js .mjs .overlay .ps1 .py .sh .yaml .yml and Kconfig. Not counted: documentation, data, images, the bundled three.js library and other third-party code."
+ },
+ "git": {
+  "commits": 916,
+  "first_day": "2026-09-21",
+  "last_day": "2026-11-30",
+  "days_with_commits": 34
+ },
+ "tests": {
+  "hub_test_functions": 2894,
+  "property_tests": 41,
+  "firmware_unit_tests": 58,
+  "hub_js_test_files": 25,
+  "last_full_run": {
+   "commit": "ecf2244",
+   "passed": 2851,
+   "skipped": 48,
+   "expected_failures": 2,
+   "reported": true
+  },
+  "method": "Test functions are counted from the source (Python AST: functions named test_*; @given decorators; Zephyr ZTEST cases). The full run is a complete run of the Hub suite with python -m unittest discover, as the Hub's README describes."
+ },
+ "issues": {
+  "found": 184,
+  "fixed_reviewed": 163,
+  "open": 19,
+  "by_design": 2,
+  "open_fix_installed": 5,
+  "fixed_reviewed_source_only": 30,
+  "verified_on_device": 6,
+  "by_severity": {
+   "P0": {
+    "fixed_reviewed": 28,
+    "open": 2,
+    "by_design": 0,
+    "found": 30
+   },
+   "P1": {
+    "fixed_reviewed": 51,
+    "open": 7,
+    "by_design": 0,
+    "found": 58
+   },
+   "P2": {
+    "fixed_reviewed": 58,
+    "open": 4,
+    "by_design": 0,
+    "found": 62
+   },
+   "P3": {
+    "fixed_reviewed": 26,
+    "open": 6,
+    "by_design": 2,
+    "found": 34
+   }
+  }
+ },
+ "reviews": {
+  "review_requests": 268,
+  "re_review_requests": 245
+ },
+ "install": {
+  "package_commit": "2123d876",
+  "built": "2026-11-26T22:28:04",
+  "files": 21312,
+  "bytes": 14564179892,
+  "gb_decimal": 14.6,
+  "gib": 13.56,
+  "gateway_images": 18,
+  "radar_images": 2,
+  "llm_build": "b12211",
+  "model_files": 9,
+  "distinct_models": 8
+ },
+ "models": [
+  {
+   "role": "Conversation and intent",
+   "model": "Qwen3.5-4B (Q4_K_M GGUF)",
+   "bytes": 2707513696,
+   "runs": "llama.cpp server, on the PC"
+  },
+  {
+   "role": "Speech recognition",
+   "model": "Qwen3-ASR-0.6B",
+   "bytes": 1576363263,
+   "runs": "on the PC"
+  },
+  {
+   "role": "Speech recognition (int8)",
+   "model": "Qwen3-ASR-0.6B int8",
+   "bytes": 1000089677,
+   "runs": "sherpa-onnx"
+  },
+  {
+   "role": "Fast multilingual recognition",
+   "model": "SenseVoice Small int8",
+   "bytes": 243957894,
+   "runs": "sherpa-onnx"
+  },
+  {
+   "role": "Natural voice for fixed phrases",
+   "model": "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+   "bytes": 4520220901,
+   "runs": "made ahead, then the GPU is released"
+  },
+  {
+   "role": "Live spoken replies",
+   "model": "Kokoro-82M v1.1-zh",
+   "bytes": 426584734,
+   "runs": "sherpa-onnx"
+  },
+  {
+   "role": "Wake word",
+   "model": "Zipformer keyword spotter (zh-en, 3M)",
+   "bytes": 40742732,
+   "runs": "CPU"
+  },
+  {
+   "role": "Who is speaking",
+   "model": "3D-Speaker CAM++",
+   "bytes": 28281165,
+   "runs": "CPU"
+  },
+  {
+   "role": "Voice activity",
+   "model": "Silero VAD",
+   "bytes": 2327524,
+   "runs": "CPU"
+  }
+ ],
+ "presence_model": {
+  "trees": 148,
+  "features": 79,
+  "training_rows": 237478,
+  "enabled_here": true
+ },
+ "field": {
+  "disconnects_before": 34,
+  "before_window": "Nov 22, 13:00–20:55 ET (7 h 55 min), gateway firmware 0.3.18",
+  "disconnects_after": 0,
+  "after_window": "Nov 22, 21:00–22:00 ET (1 h), gateway firmware 0.3.20",
+  "staged_falls_nov4": 7,
+  "staged_falls_asked": 7,
+  "staged_falls_alerted_live": 6,
+  "voice_heard": 1340,
+  "voice_from": "2026-11-19",
+  "voice_to": "2026-12-02",
+  "care_checks": 139,
+  "care_alerts": 77,
+  "timeline_events": 34522,
+  "timeline_from": "2026-10-30",
+  "timeline_to": "2026-12-02"
+ },
+ "iterations": {
+  "hub_packages_built": 57,
+  "installer_builds": 57,
+  "presence_model_experiments": 65,
+  "tracking_eval_reports": 673
+ },
+ "data": {
+  "record_files": 383,
+  "record_files_other_format": 1,
+  "record_files_no_radar": 97,
+  "record_files_no_radar_gateways": [
+   "gw-2"
+  ],
+  "until": "2026-12-02T03:00-05:00",
+  "radar_recordings": 285,
+  "radar_frames": 15005941,
+  "radar_hours": 345.4,
+  "radar_days": 28,
+  "radar_from": "2026-10-30",
+  "radar_to": "2026-12-02",
+  "camera_label_files": 9,
+  "camera_label_rows": 1642372,
+  "camera_label_hours": 61.6
+ },
+ "facts": {
+  "speaker_dropouts": {
+   "phrases": 10,
+   "before": 515,
+   "power_save_off": 113,
+   "after": 0,
+   "gap_ms": 20
+  },
+  "ble_ota": {
+   "seconds": 275.7,
+   "label": "4:36",
+   "transfer_s": 114,
+   "restart_s": 143,
+   "from": "0.3.26",
+   "to": "0.3.27",
+   "date": "2026-11-27"
+  },
+  "intent_eval": {
+   "phrases": 173,
+   "correct": 162,
+   "help_as_fine": 0
+  },
+  "voice_gpu": {
+   "peak_mib": 5129,
+   "idle_mib": 754,
+   "idle_after_s": 60
+  },
+  "gateway2_radio": {
+   "heard_dbm": -99,
+   "pc_heard_dbm": -47
+  },
+  "gateway_versions": {
+   "first": "0.3.0",
+   "gateway1": "0.3.35",
+   "gateway2": "0.3.35",
+   "latest_build": "0.3.35",
+   "date": "2026-12-01",
+   "rehearsal_1128": "0.3.29",
+   "ota_from": "0.3.34",
+   "ota_label": "5 min 43 s"
+  },
+  "memfault_heartbeat": {
+   "version": "0.3.28",
+   "captured": "2026-11-28T19:54:33-05:00",
+   "minutes": 59,
+   "frames": 44071,
+   "frames_per_s": 12.5,
+   "cpu_pct": 6.89
+  },
+  "staged_falls": {
+   "live": 6,
+   "of": 7,
+   "replay": 7,
+   "date": "2026-11-04"
+  }
+ }
+}

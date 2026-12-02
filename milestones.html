@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="radar">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Course Milestones — FallSentry</title>
+<meta name="description" content="The tests and design decisions that took FallSentry from a room-lighting concept to a working care prototype.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html" aria-current="page">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night" data-tone="night" aria-labelledby="milestones-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="headline" id="milestones-title">From concept to working room.</h1>
+    <p class="lede">We tested the room in pieces: the wireless links, signed updates, device health, the light node and the care loop.</p>
+    <nav class="body" aria-label="Milestones on this page" data-legacy-index>
+      <a href="#concept">Concept</a> · <a href="#refinement">Refinement</a> · <a href="#wireless">Wireless</a> · <a href="#fleet">Fleet</a> · <a href="#closed-loop">Closed Loop</a> · <a href="#mvp">MVP</a> · <a href="#documentation">Documentation</a>
+    </nav>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="concept">
+  <div class="wrap">
+    <h2 class="headline" id="concept" data-index="Concept">Concept Development.</h2>
+    <p class="lede">Start with one useful thing a room can do at night.</p>
+    <div class="deep">
+      <p class="body">The first proposal was a hotel room that could light the route to the bathroom when a guest got up. The design explored a room map, bed pressure channels, bathroom presence and a door contact. The classroom demonstration used a radar and a dashboard to show that a room could react to movement.</p>
+      <p class="source">Project README, Concept Development, and the room-service and sensor-selection design notes.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="refinement">
+  <div class="wrap">
+    <h2 class="headline" id="refinement" data-index="Refinement">Concept Refinement.</h2>
+    <p class="lede">Move from hotel convenience to a care workflow.</p>
+    <a class="more" href="design.html">Read the design</a> · <a class="more" href="market.html">Read the business case</a>
+    <div class="deep">
+      <p class="body">The revised system uses radar to check whether someone stays on the floor, a light node to signal what is happening and a speaker node to ask for a reply. The project documents the target customers, sensing coverage, requirements, room-kit cost and operating costs.</p>
+      <p class="body">The planning workbook separates the manufacturing bill of materials from assembly, installation, support and service. Its power sheet separately identifies vendor currents and estimated time in each state.</p>
+      <p class="source">Project README, Concept Refinement; project BOM and cost model.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="wireless">
+  <div class="wrap">
+    <h2 class="headline" id="wireless" data-index="Wireless">Wireless Demo.</h2>
+    <p class="lede">Send radar data across both radios. Install an image from a phone.</p>
+    <table class="table">
+      <thead><tr><th scope="col">Gateway exercise</th><th scope="col">Observed result</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Valid update</th><td>The signed image installed over Bluetooth, confirmed itself and rejoined Wi-Fi.</td></tr>
+        <tr><th scope="row">Wrong key or changed image</th><td>The gateway rejected the image and stayed on the working firmware.</td></tr>
+        <tr><th scope="row">Test image left unconfirmed</th><td>The next reset restored the previous firmware.</td></tr>
+        <tr><th scope="row">Radar after the update</th><td>The Hub received 602 frames in 60 seconds over Bluetooth and Wi-Fi.</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="source">Project README, Wireless Demo and Secure Firmware Updates, October 24, 2026 update tests.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="fleet">
+  <div class="wrap">
+    <h2 class="headline" id="fleet" data-index="Fleet">Fleet Management.</h2>
+    <p class="lede">Find a device's firmware, reboot reason and health in one place.</p>
+    <a class="more" href="firmware.html">Explore firmware and fleet management</a>
+    <div class="deep">
+      <p class="body">The gateway sends periodic health data to Memfault. A firmware build ID connects a coredump to its matching symbol file. A signed release can target a group of gateways and show how many take the update. These tools let us check whether a device is running, what changed and why it restarted.</p>
+      <p class="source">Project README, Fleet Management, and the device-management design note.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="closed-loop">
+  <div class="wrap">
+    <h2 class="headline" id="closed-loop" data-index="Closed Loop">Closed Loop Development.</h2>
+    <p class="lede">Define the pass test first. Measure the result on the bench.</p>
+    <table class="table">
+      <thead><tr><th scope="col">Test</th><th scope="col">Measured result</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Light alert</th><td>One command produced the expected six red/off frames. Frame starts were 499.3–500.1 ms apart, within the 500 ± 25 ms window. A Saleae logic analyzer checked the strip's data line.</td></tr>
+        <tr><th scope="row">Low-power mode</th><td>Nordic PPK2 measured 3.079 mA in System ON and 2.999 mA in System OFF. Standby fell 2.6%, short of our 10% target. The chip already drew very little in standby, and most of the current at the 5 V input came from the rest of the XIAO board. A separate test confirmed the wake button still lit the strip.</td></tr>
+      </tbody>
+    </table>
+    <a class="more" href="design.html#power-bench">See the power-test conditions</a>
+    <div class="deep">
+      <p class="source">Project README, Closed Loop Development; Saleae verification and PPK2 requirements in <code>validation/hil-3.7/</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="mvp">
+  <div class="wrap">
+    <h2 class="headline" id="mvp" data-index="MVP">MVP Demo.</h2>
+    <p class="lede">Connect room behavior to fleet evidence.</p>
+    <a class="more" href="demo.html">See the Demo</a>
+    <div class="deep">
+      <p class="body">The radar node, light node, gateway and Hub worked together during room rehearsals. Amber showed a check-in and red showed a staff alert. The gateway forwarded care events and counts to Memfault. Two gateways also took the same signed 0.3.15 release over Wi-Fi and confirmed the update.</p>
+      <p class="body">The later room prototype adds the speaker node so a resident can reply by voice. That build and the staged fall results are documented on the Demo page.</p>
+      <p class="source">Project README, MVP Demo. November 17 care-event checks and November 18 two-gateway update evidence in <code>validation/mvp/</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="documentation">
+  <div class="wrap">
+    <h2 class="headline" id="documentation" data-index="Docs">Project documentation.</h2>
+    <p class="lede">Use this index to find the design, the build and the evidence behind each result.</p>
+    <table class="table">
+      <thead><tr><th scope="col">Repository document or evidence</th><th scope="col">Where to read it</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>README.md</code></th><td><a href="index.html">Overview</a>, <a href="design.html">System Design</a>, <a href="market.html">Market &amp; Business</a>, and the milestone sections above.</td></tr>
+        <tr><th scope="row"><code>docs/bom.md</code><br><code>docs/S2I_T03_MVP_BOM.xlsx</code></th><td><a href="#refinement">Concept Refinement</a>, <a href="design.html#power-title">room power budget</a> and <a href="market.html#pricing">cost model and pricing</a>.</td></tr>
+        <tr><th scope="row"><code>docs/sensing-nodes.md</code><br><code>docs/room-services.md</code></th><td><a href="#concept">Historical room concept</a> and the <a href="design.html">prototype node diagrams and requirements</a>.</td></tr>
+        <tr><th scope="row"><code>docs/device-management.md</code></th><td><a href="#fleet">Fleet milestone</a> and <a href="firmware.html">Firmware &amp; Fleet</a>.</td></tr>
+        <tr><th scope="row"><code>docs/assets/</code></th><td><a href="#concept">Concept design context</a> and <a href="#wireless">wireless update results</a>.</td></tr>
+        <tr><th scope="row"><code>validation/hil-3.7/alert-firmware/README.md</code><br><code>validation/hil-3.7/saleae-alert/</code></th><td><a href="#closed-loop">Light alert acceptance</a>, based on the requirement, verification report, waveform, CSV and Logic capture.</td></tr>
+        <tr><th scope="row"><code>validation/hil-3.7/power-firmware/README.md</code><br><code>validation/hil-3.7/ppk2/</code></th><td><a href="#closed-loop">Low-power result</a> and <a href="design.html#power-bench">supply and measurement procedure</a>, based on the requirement, tool README, test firmware and current comparison.</td></tr>
+        <tr><th scope="row"><code>validation/mvp/care-events/</code><br><code>validation/mvp/two-gateways/</code></th><td><a href="#mvp">Care-event and update checks</a>, <a href="demo.html">Demo</a> and <a href="firmware.html">Firmware &amp; Fleet</a>, based on the gateway logs, test script and Memfault captures.</td></tr>
+        <tr><th scope="row"><code>software/hub/README.md</code><br><code>firmware/gateway/README.md</code></th><td><a href="hub.html">Hub Software</a>, <a href="firmware.html">Firmware &amp; Fleet</a> and <a href="source.html">Source &amp; Build</a>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="warm">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market &amp; Business — FallSentry</title>
+<meta name="description" content="The first sites FallSentry is designed for, how we sized the market and what the room kit would cost.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html" aria-current="page">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night" data-tone="night" aria-labelledby="market-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="headline" id="market-title">Start where staff can respond.</h1>
+    <p class="lede">FallSentry is designed first for nursing homes and assisted-living communities. An operator equips rooms, residents use the system and on-site staff handle the alerts.</p>
+    <div class="deep">
+      <p class="body">The project began with hotel night lighting. The care prototype keeps the night path and focuses it on a second need: letting staff know when someone stays on the floor. Hospitals and older adults living alone are longer-term possibilities with different response workflows.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="market-size">
+  <div class="wrap">
+    <h2 class="headline" id="market-size" data-index="Market size">Sizing the U.S. opportunity.</h2>
+    <p class="lede">The Demo Day model uses one kit per bed or person as a planning proxy for a room. The counts come from different survey years.</p>
+    <table class="table">
+      <thead><tr><th scope="col">U.S. segment</th><th scope="col" class="num">Source count</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="https://www.cdc.gov/nchs/fastats/nursing-home-care.htm">Nursing home licensed beds, 2022</a></th><td class="num">about 1.6 million</td></tr>
+        <tr><th scope="row"><a href="https://www.cdc.gov/nchs/fastats/residential-care-communities.htm">Residential care community licensed beds, 2022</a></th><td class="num">1,313,600</td></tr>
+        <tr><th scope="row"><a href="https://www.aha.org/statistics/fast-facts-us-hospitals">Hospital staffed beds, 2024 survey</a></th><td class="num">907,216</td></tr>
+        <tr><th scope="row"><a href="https://acl.gov/sites/default/files/Profile%20of%20OA/ACL_ProfileOlderAmericans2023_508.pdf">Adults 65+ living alone in the community, 2023</a></th><td class="num">16.2 million</td></tr>
+      </tbody>
+    </table>
+    <div class="body leads" data-fold>
+      <p><strong>Initial market: about $2.2B in hardware.</strong> The <a href="https://www.cdc.gov/nchs/fastats/nursing-home-care.htm">nursing home</a> and <a href="https://www.cdc.gov/nchs/fastats/residential-care-communities.htm">residential care</a> estimates sum to about 2.9 million licensed beds. At the <a href="#pricing">proposed kit price</a>, that is the team's initial market estimate.</p>
+      <p><strong>Broader market: about $15B in hardware.</strong> Adding <a href="https://www.aha.org/statistics/fast-facts-us-hospitals">hospital beds</a> and <a href="https://acl.gov/sites/default/files/Profile%20of%20OA/ACL_ProfileOlderAmericans2023_508.pdf">older adults living alone</a> brings the planning base to about 20 million units. Both hardware estimates assume full uptake at the proposed kit price.</p>
+      <p><strong>Three-year launch scenario: about $2.5M in modeled revenue.</strong> The <a href="#pricing">team cost model</a> assumes 2,000 rooms across 25 sites. This scenario includes kits, installation and service.</p>
+    </div>
+    <div class="deep">
+      <p class="source">The nursing home bed count and the number of older adults living alone are shown at the precision reported by CDC FastStats and the <a href="https://acl.gov/sites/default/files/Profile%20of%20OA/ACL_ProfileOlderAmericans2023_508.pdf#page=6">2023 Profile of Older Americans (p. 6)</a>, respectively.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="alternatives">
+  <div class="wrap">
+    <h2 class="headline" id="alternatives" data-index="Alternatives">How a room calls for help.</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Approach</th><th scope="col">What the resident and staff use</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Manual pendant</th><td>A resident wears a call button and presses it to request help.</td></tr>
+        <tr><th scope="row"><a href="https://www.safely-you.com/wp-content/uploads/2021/09/SY-Products.pdf">SafelyYou</a></th><td>In-room cameras detect falls and support video review by care staff.</td></tr>
+        <tr><th scope="row"><a href="https://vayyar.com/care-pages/faq/">Vayyar Care</a></th><td>Contactless, camera-free radar detects falls without a wearable.</td></tr>
+        <tr><th scope="row"><a href="https://www.nobi.life/">Nobi</a></th><td>A smart light uses an image sensor and can check in before escalating a fall.</td></tr>
+        <tr><th scope="row">FallSentry prototype</th><td>A radar node feeds the Hub. The speaker node checks in, and the light node supports night navigation and shows alert states.</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="small">Comparison describes the sensing and response approaches shown in the providers' product materials and our prototype. Institutional pricing and clinical performance are outside this comparison.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="pricing">
+  <div class="wrap">
+    <h2 class="headline" id="pricing" data-index="Pricing">A kit and a care service.</h2>
+    <p class="lede">One purchase equips the room. A monthly service would cover alert software, device health, signed updates and support.</p>
+    <table class="table">
+      <thead><tr><th scope="col">Team cost model</th><th scope="col" class="num">Per room (USD)</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Proposed kit price</th><td class="num">$749 once</td></tr>
+        <tr><th scope="row">Proposed installation</th><td class="num">$75 once</td></tr>
+        <tr><th scope="row">Proposed service price</th><td class="num">$25 / month</td></tr>
+        <tr><th scope="row">Modeled manufacturing cost</th><td class="num">$294.28</td></tr>
+        <tr><th scope="row">Modeled software and cloud cost</th><td class="num">$0.70 / month</td></tr>
+        <tr><th scope="row">Modeled service cost with support</th><td class="num">$1.75 / month</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="body">The service model yields a 93% direct gross margin after software, cloud and support. The manufacturing baseline comes from the earlier Concept Refinement kit configuration. The prices and launch scenario are planning assumptions from Demo Day.</p>
+      <p class="source">Team model: <a href="https://docs.google.com/spreadsheets/d/1FOURmsZ8csOElpEdlmBFF7V7viEgE_pXyGKMJwUGfog/edit?usp=sharing">Concept Refinement BOM and Cost Model</a>, Cost Model, Software BOM, and Pricing and Service tabs. Demo Day slides 14–17.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

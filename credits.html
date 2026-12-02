@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="voice">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libraries &amp; Credits — FallSentry</title>
+<meta name="description" content="Release-specific credits for FallSentry&#x27;s firmware, Windows software and local model weights.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html" aria-current="page">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night" data-tone="night" aria-labelledby="credits-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="headline" id="credits-title">What we built with.</h1>
+    <p class="lede">FallSentry brings together embedded firmware, a Windows Hub and models that run at the site.</p>
+    <div class="deep">
+      <p class="body">Firmware versions below refer to the project SDK. Hub model and runtime versions refer to the Windows package at <code>2123d876</code>. Distribution notices are included in the package and in the components' upstream releases.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="firmware-credits">
+  <div class="wrap">
+    <h2 class="headline" id="firmware-credits" data-index="Firmware">Firmware and radio.</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Component and version</th><th scope="col">Where it is used</th><th scope="col">License</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="https://github.com/nrfconnect/sdk-nrf/tree/v3.4.0">nRF Connect SDK v3.4.0</a> and <a href="https://github.com/nrfconnect/sdk-nrfxlib/tree/v3.4.0">nrfxlib v3.4.0</a></th><td>Nordic boards, build manifest and radio libraries</td><td>Module-specific terms, including Nordic 5-Clause License</td></tr>
+        <tr><th scope="row"><a href="https://github.com/nrfconnect/sdk-zephyr/tree/ncs-v3.4.0">Zephyr ncs-v3.4.0</a></th><td>Embedded OS, Bluetooth stack and drivers</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://github.com/nrfconnect/sdk-mcuboot/tree/ncs-v3.4.0">MCUboot ncs-v3.4.0</a></th><td>Gateway image verification and rollback</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://github.com/memfault/memfault-firmware-sdk/tree/1.40.0">Memfault Firmware SDK 1.40.0</a></th><td>Gateway device health, coredumps and release integration</td><td>Memfault Firmware SDK License</td></tr>
+        <tr><th scope="row"><a href="https://www.ti.com/tool/MMWAVE-L-SDK">TI mmWave-L SDK 05.05.03.00</a>, Presence Demo and GTRACK</th><td>People tracking on the TI radar chip</td><td>TI SDK component manifest; BSD-style terms in GTRACK source</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <p class="body">A November 9 dependency audit counted about 1.20 million lines across third-party source files read by the compiler for four images: gateway 0.3.10 application, bootloader and network core, plus the XIAO radar node. Each file was counted once across the audit. These are dependency-file lines. Our own source count is on the <a href="source.html">Source &amp; Build</a> page.</p>
+      <p class="source">Team firmware dependency audit, November 9, 2026, using <code>ninja -t deps</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="hub-credits">
+  <div class="wrap">
+    <h2 class="headline" id="hub-credits" data-index="Windows Hub">The Windows Hub.</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Component and version</th><th scope="col">Where it is used</th><th scope="col">License</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="https://www.python.org/downloads/release/python-31210/">CPython 3.12.10</a></th><td>Hub and voice runtimes</td><td>PSF License 2.0</td></tr>
+        <tr><th scope="row"><a href="https://github.com/fastapi/fastapi">FastAPI 0.115.6</a>; <a href="https://github.com/Kludex/uvicorn">Uvicorn 0.34.0</a></th><td>Hub API and server</td><td>MIT; BSD-3-Clause</td></tr>
+        <tr><th scope="row"><a href="https://github.com/python-websockets/websockets">websockets 14.1</a>; <a href="https://github.com/encode/httpx">HTTPX 0.28.1</a></th><td>Streaming updates and HTTP client</td><td>BSD-3-Clause</td></tr>
+        <tr><th scope="row"><a href="https://github.com/intercreate/smpclient">smpclient 7.3.0</a>; <a href="https://github.com/hbldh/bleak">Bleak 3.0.2</a>; <a href="https://github.com/pyserial/pyserial">pySerial 3.5</a></th><td>Firmware update transport and board connection</td><td>Apache-2.0; MIT; BSD-3-Clause</td></tr>
+        <tr><th scope="row"><a href="https://github.com/eclipse-paho/paho.mqtt.python">Paho MQTT 2.1.0</a></th><td>Optional MQTT integration</td><td>EPL-2.0 OR BSD-3-Clause</td></tr>
+        <tr><th scope="row"><a href="https://github.com/mrdoob/three.js/tree/r160">three.js r160</a> (0.160.0)</th><td>Room visualization in the browser</td><td>MIT</td></tr>
+        <tr><th scope="row"><a href="https://github.com/ggml-org/llama.cpp/releases/tag/b12211">llama.cpp b12211</a> and its Windows Vulkan runtime</th><td>Local language-model inference</td><td>MIT; LLVM OpenMP and bundled vendor notices apply</td></tr>
+        <tr><th scope="row"><a href="https://github.com/k2-fsa/sherpa-onnx">sherpa-onnx 2.0.2</a>; <a href="https://github.com/microsoft/onnxruntime">ONNX Runtime 1.32.0</a></th><td>Local speech and voice inference</td><td>Apache-2.0; MIT</td></tr>
+        <tr><th scope="row"><a href="https://pypi.org/project/pywebrtc-audio/0.2.0/">pywebrtc-audio 0.2.0</a> with WebRTC AEC3</th><td>Reduces the speaker node's echo in the microphone signal</td><td>Apache-2.0 bindings; bundled WebRTC BSD-3-Clause. See package notices.</td></tr>
+        <tr><th scope="row"><a href="https://github.com/pytorch/pytorch">PyTorch 2.15.0+cu132</a>; <a href="https://github.com/huggingface/transformers">Transformers 5.15.1</a></th><td>Voice model execution</td><td>BSD-3-Clause and bundled notices; Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://github.com/andimarafioti/Qwen3-TTS/tree/distribution/qwen-tts-hf">qwen-tts-hf 0.1.1.post1</a>; <a href="https://github.com/andimarafioti/faster-qwen3-tts">faster-qwen3-tts 0.5.4</a></th><td>Speech synthesis runtime</td><td>Apache-2.0; MIT</td></tr>
+        <tr><th scope="row"><a href="https://github.com/numpy/numpy">NumPy 2.5.5</a>; <a href="https://github.com/scipy/scipy">SciPy 1.18.1</a>; <a href="https://github.com/bastibe/python-soundfile">SoundFile 0.14.0</a></th><td>Audio arrays, processing and file I/O</td><td>BSD-3-Clause and bundled component terms</td></tr>
+      </tbody>
+    </table>
+    <div class="deep">
+      <h3 class="title">Libraries bundled with llama.cpp</h3>
+      <p class="body">The b12211 release includes cpp-httplib, nlohmann JSON and rotate-bits (MIT), xxHash (BSD-2-Clause), and public-domain code for SHA-1 and SHA-256. The released Windows bundle also credits miniaudio, stb_image and subprocess.h under their public-domain options, and includes the LLVM OpenMP notice.</p>
+      <p class="source">Hub requirements and the package's <code>THIRD-PARTY.txt</code>, <code>licenses/</code> and Python package metadata. The runtime directories carry the component-specific notices for bundled and transitive packages.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="model-credits">
+  <div class="wrap">
+    <h2 class="headline" id="model-credits" data-index="Models">Local models.</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Model and release</th><th scope="col">Job</th><th scope="col">License</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="https://huggingface.co/Qwen/Qwen3.5-4B">Qwen3.5-4B</a>, Q4_K_M GGUF by lmstudio-community</th><td>Conversation and fallback intent classification</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://huggingface.co/Qwen/Qwen3-ASR-0.6B-hf">Qwen3-ASR-0.6B-hf</a> and <a href="https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models">sherpa-onnx int8 conversion</a>, 2026-03-25</th><td>Speech recognition, two packaged variants</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://huggingface.co/FunAudioLLM/SenseVoiceSmall">SenseVoice Small</a>, <a href="https://huggingface.co/ASLP-lab/WSYue-ASR">ASLP-lab Cantonese fine-tune</a>, sherpa-onnx int8 release 2025-09-09</th><td>Fast multilingual recognition</td><td>FunASR Model Open Source License 1.1</td></tr>
+        <tr><th scope="row"><a href="https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice">Qwen3-TTS-12Hz-1.7B-CustomVoice</a></th><td>Prepared speech and synthesis</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh">Kokoro-82M v1.1-zh</a>, sherpa-onnx conversion</th><td>Spoken replies on the processor when graphics-card speech synthesis is off or unavailable</td><td>Apache-2.0; see bundled text resources below</td></tr>
+        <tr><th scope="row"><a href="https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models">sherpa-onnx Zipformer zh-en 3M</a>, 2025-12-20</th><td>Wake-word detection</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://github.com/modelscope/3D-Speaker">3D-Speaker CAM++</a>, sherpa-onnx zh-en 16 kHz Common Advanced conversion</th><td>Speaker features</td><td>Apache-2.0</td></tr>
+        <tr><th scope="row"><a href="https://github.com/snakers4/silero-vad">Silero VAD 6.2.3</a>, ONNX</th><td>Voice activity detection</td><td>MIT</td></tr>
+      </tbody>
+    </table>
+    <ul class="body">
+      <li><a href="https://github.com/csukuangfj/espeak-ng/tree/f6fed6c58b5e0998b8e68c6610125e2d07d595a7">eSpeak NG 1.52-dev</a>, GPL-3.0. The installer includes source and build instructions for the phoneme data it ships.</li>
+      <li><a href="https://github.com/csukuangfj/cppjieba/releases/tag/sherpa-onnx-2024-04-19">CppJieba dictionary bundle 2024-04-19</a>, MIT, for Chinese word segmentation.</li>
+      <li><a href="https://huggingface.co/csukuangfj/icefall-tts-aishell3-vits-low-2024-04-06/tree/57345c00">Icefall AISHELL3 text rules, revision 57345c00</a>, Apache-2.0, for dates, numbers and phone numbers.</li>
+    </ul>
+    <div class="deep">
+      <h3 class="title">Kokoro's text resources</h3>
+      <p class="source">Model cards and the Windows release's file manifest and third-party notices. The team's optional radar presence classifier is documented on the <a href="hub.html">Hub Software</a> page.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="site-credits">
+  <div class="wrap">
+    <h2 class="headline" id="site-credits" data-index="This site">This website.</h2>
+    <table class="table">
+      <thead><tr><th scope="col">Typeface</th><th scope="col">Where it is used</th><th scope="col">License</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="https://github.com/Instrument/instrument-sans">Instrument Sans</a>, The Instrument Sans Project Authors</th><td>Body text, headings and chart labels</td><td>SIL Open Font License 1.1</td></tr>
+        <tr><th scope="row"><a href="https://github.com/Instrument/instrument-serif">Instrument Serif</a>, The Instrument Serif Project Authors</th><td>Italic accents on the home page: the team name, a quotation and the spoken lines</td><td>SIL Open Font License 1.1</td></tr>
+        <tr><th scope="row"><a href="https://github.com/vercel/geist-font">Geist Mono</a>, The Geist Project Authors</th><td>Code, timers and live readouts</td><td>SIL Open Font License 1.1</td></tr>
+      </tbody>
+    </table>
+    <p class="source">The font files are served with the site from <code>assets/fonts/</code>, each with its license text.</p>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="voice">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hub — FallSentry</title>
+<meta name="description" content="The FallSentry Hub: a Windows program that turns radar points into people and postures, runs the fall rules, and talks through the speaker node with speech models that run on the PC.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html" aria-current="page">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero page-hero--media section--night" data-tone="night" aria-labelledby="hub-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="display" id="hub-title">The Hub.</h1>
+    <p class="lede">One Windows program reads the radar, watches the room and talks. Speech and language run on that PC.</p>
+    <figure class="shot shot--hero">
+      <img src="media/hub-3d-room.jpg" width="1512" height="786" alt="The Hub's room page: a 3D model of the room with a desk, chair, sofa and plant, a figure seated at the desk chair with radar points beside it, the heading Someone is in a chair, and a side panel showing the chair area as Someone here and the room as Occupied.">
+      <figcaption>Replaying our recording from 20:30 on November 28: someone at the desk chair, placed where the radar sensed them. The room is a model; no camera is involved. Screen capture.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="people-title">
+  <div class="wrap">
+    <h2 class="headline" id="people-title" data-index="People">From points to people.</h2>
+    <p class="lede">The radar node sends points and tracks. The Hub turns them into people.</p>
+  </div>
+  <div class="gallery gallery--shots gallery--page" data-gallery role="region" aria-roledescription="carousel" aria-label="From radar to the Hub">
+    <ul class="gallery__track">
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/hub-radar-view.jpg" width="1724" height="1361" loading="lazy" alt="The Hub's Radar's view during a replay: blue radar points around a figure lying on the floor of the walkway beside the bed, with the label Played from a recording."></div>
+        <figcaption>The Hub’s “Radar’s view” replaying our staged fall of November 4: the blue dots are the radar’s points, the figure lies where they are. Captured November 10; cropped.</figcaption>
+      </figure></li>
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/radar-first-live.jpg" width="1140" height="834" loading="lazy" alt="TI's Industrial Visualizer showing the radar connected and a person tracked as a box labelled Human in a 3D view of the room."></div>
+        <figcaption>The first live tracking from our radar, October 15, 2026, in TI’s Industrial Visualizer: the radar chip following a person as a track. Screen capture.</figcaption>
+      </figure></li>
+    </ul>
+    <div class="gallery__controls">
+      <div class="gallery__dots" role="group" aria-label="Choose a screen"></div>
+      <div class="gallery__arrows"><button class="gallery__prev" type="button" aria-label="Previous screen"></button><button class="gallery__next" type="button" aria-label="Next screen"></button></div>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="steps">
+      <div class="step">
+        <h3>Each person’s own height</h3>
+        <p>While someone walks, the Hub learns how tall they are standing and sitting, and reads their posture from that, not from one height for everyone.</p>
+      </div>
+      <div class="step">
+        <h3>Places in the room</h3>
+        <p>The bed, sofa, chairs and door are drawn on a 3D model of the room. Beds and sofas follow their own rules: lying in bed is rest, lying on the floor beside it is not.</p>
+      </div>
+      <div class="step">
+        <h3>A wave, a gap</h3>
+        <p>During a check-in, a deliberate wave can tell the room “I’m fine”. If someone goes down and their points are lost, the Hub keeps the floor case open, even while their position is unknown.</p>
+      </div>
+    </div>
+    <div class="deep">
+      <p class="body">We also trained our own “is this a person?” model on 237,478 rows of radar tracks, with a camera used only as a reference while we recorded. It helps remove tracks the radar leaves behind when someone walks out. It ships in the Hub, tested on our recordings, and is off by default until it has been tried in more rooms.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="rules-title">
+  <div class="wrap">
+    <h2 class="headline" id="rules-title" data-index="Fall rules">Rules that ask before they alarm.</h2>
+    <p class="lede">A fall never waits for a button. A person who is fine can say so.</p>
+    <div class="pair">
+      <figure class="shot">
+        <p class="pair__t pair__t--ask"><b>24 s</b>The room asks first</p>
+        <img src="media/hub-fall-asked.jpg" width="1800" height="984" loading="lazy" alt="The Hub replaying a fall at Demo Day: the heading Is everyone OK?, the 3D model of the demo room with a round table, a chair and the radar, a figure lying on the floor, and a card titled Recording: is everyone OK? saying someone looks to be on the floor and has not moved for 24 s, with a They are OK button.">
+        <figcaption>“Is everyone OK?” 24 seconds after the person stopped moving.</figcaption>
+      </figure>
+      <figure class="shot">
+        <p class="pair__t pair__t--alert"><b>63 s</b>No answer: staff are told</p>
+        <img src="media/hub-fall-alert.jpg" width="1800" height="984" loading="lazy" alt="The Hub replaying the same fall: the heading Someone may need help, a red ring around the figure on the floor, and a card titled Recording: someone may need help saying someone has not moved for 63 s and that nothing goes to staff from a replay.">
+        <figcaption>“Someone may need help.” Live, this is when staff are told.</figcaption>
+      </figure>
+    </div>
+    <p class="source pair-note">The Hub replaying a staged fall from Demo Day, December 1, 2026, with its normal 20 s and 60 s times, captured early on December 2. Live, it asked at 20 s, told staff at 60 s, and stood down at 79 s when the person said they were fine. The room is a 3D model and the figure is placed where the radar sensed the person. Screen captures, cropped to the room.</p>
+    <div class="deep">
+      <table class="table">
+        <tbody>
+          <tr><td>On the floor outside the bed and sofa</td><td>By default, after a quick fall, the clock starts when the Hub reads the person on the floor. After 20 seconds the speaker node asks if they are OK.</td></tr>
+          <tr><td>No answer</td><td>At 60 seconds staff are alerted: the light strip blinks red, an alarm sounds and the event is sent to Memfault.</td></tr>
+          <tr><td>“我没事” (“I’m fine”)</td><td>Closes the question or the alert. If they are still on the floor later, the room can ask again.</td></tr>
+          <tr><td>A clear call for help</td><td>Alerts staff at once, with calls for help turned on (the default).</td></tr>
+          <tr><td>Something that only might be a call for help</td><td>The room asks first whether to call staff now.</td></tr>
+        </tbody>
+      </table>
+      <p class="source">Default times from the Hub’s care rules: 20 s to ask, 60 s to alert. We replayed recorded cases through these rules as we refined them; see the <a href="engineering.html">Engineering</a> page.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="voice-title">
+  <div class="wrap">
+    <h2 class="headline" id="voice-title" data-index="Voice">A voice that stays in the room.</h2>
+    <p class="lede">The speaker node’s microphone streams to the Hub. Every step runs on the Hub PC.</p>
+    <div class="steps">
+      <div class="step">
+        <div class="step__time">1</div>
+        <h3>Listen</h3>
+        <p>A keyword spotter waits for “你好小i” or “Hi S2I”. A voice detector finds where each sentence starts and ends, and an echo canceller reduces the speaker’s own voice in the microphone so a wake word can interrupt it.</p>
+      </div>
+      <div class="step">
+        <div class="step__time">2</div>
+        <h3>Understand</h3>
+        <p>Speech recognition writes the sentence down in Chinese or English. Fixed rules catch “I’m fine” and calls for help first; a local language model helps with other requests when it is turned on.</p>
+      </div>
+      <div class="step">
+        <div class="step__time">3</div>
+        <h3>Answer</h3>
+        <p>Common phrases are made once in a natural voice and kept. New sentences are spoken as they are made; when the graphics card is not in use, a fast voice on the processor speaks instead. The sound goes back through the gateway to the speaker node.</p>
+      </div>
+    </div>
+    <div class="numbers">
+      <div class="figure-row">
+        <div class="figure-row__value">5,129<small>MiB</small></div>
+        <p class="figure-row__text">highest whole-GPU memory we saw while it spoke<span>Five rounds on the PC’s RTX 5080 Laptop GPU. About a minute after the last word, the voice leaves the graphics card and use drops to about 754 MiB, so the same PC can do other work.</span></p>
+      </div>
+    </div>
+    <div class="deep">
+      <table class="table" data-bars="2">
+        <thead><tr><th scope="col">What it does</th><th scope="col">Model</th><th scope="col" class="num">Size (MB)</th></tr></thead>
+        <tbody>
+          <tr><td>Wake word</td><td>Zipformer keyword spotter (zh-en, 3M)</td><td class="num">41</td></tr>
+          <tr><td>Finds where speech starts and stops</td><td>Silero VAD</td><td class="num">2.3</td></tr>
+          <tr><td>Speech recognition</td><td>Qwen3-ASR-0.6B (int8 on the processor; full model on the graphics card)</td><td class="num">1,000 + 1,576</td></tr>
+          <tr><td>Speech recognition, saving graphics memory</td><td>SenseVoice Small int8</td><td class="num">244</td></tr>
+          <tr><td>Understanding requests</td><td>Qwen3.5-4B (Q4_K_M GGUF), run by llama.cpp</td><td class="num">2,708</td></tr>
+          <tr><td>Natural voice: kept phrases, and new replies when the graphics card is used</td><td>Qwen3-TTS-12Hz-1.7B-CustomVoice</td><td class="num">4,520</td></tr>
+          <tr><td>Voice on the processor when the graphics card is not used</td><td>Kokoro-82M v1.1-zh</td><td class="num">427</td></tr>
+          <tr><td>Helps keep a conversation with the same speaker</td><td>3D-Speaker CAM++</td><td class="num">28</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="keep-title">
+  <div class="wrap">
+    <h2 class="headline" id="keep-title" data-index="Staying up">Built to keep watching.</h2>
+    <p class="lede">A room nobody watches is worse than no system, so the Hub stays up and says when it cannot.</p>
+    <div class="solved">
+      <div class="solved__item">
+        <h3>Starts itself again</h3>
+        <p>A small supervisor starts the Hub again a few seconds after it exits unexpectedly. Closing it on purpose stops both.</p>
+      </div>
+      <div class="solved__item">
+        <h3>Says when data stops</h3>
+        <p>If the Hub stops sending updates, its page shows that the room is no longer live instead of an old picture. Without 3D graphics, the page still shows alerts and rings.</p>
+      </div>
+      <div class="solved__item">
+        <h3>One full installer</h3>
+        <p>21,312 files, 14.6 GB: the Hub, its Python, every model and 18 gateway release images, so it installs with nothing more to download. Reporting to Memfault needs the internet.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="app-title">
+  <div class="wrap">
+    <h2 class="headline" id="app-title" data-index="Web app">The web app.</h2>
+    <p class="lede">The room in 3D, alerts, devices, lights, voice and settings, in a browser on the Hub PC.</p>
+    <figure class="shot shot--wide">
+      <img src="media/hub-room-use.jpg" width="1995" height="956" loading="lazy" alt="The Hub's History page, Room use tab, for October 30, 2026: a heat map of where people spent time with the areas Window, Bedside, Bathroom door, Walkway and Entry drawn on it, a bar chart of when the room was in use in the evening, time in each area, and how the link held: 4 h 12 min watched, 151,445 radar updates, 100.0% of what was due, 0 lost connections, 0 restarts.">
+      <figcaption>History, “Room use”, for October 30, 2026: where people spent time and when, from daily totals only. The real totals for that day, opened on a test copy of the Hub; screen capture, cropped.</figcaption>
+    </figure>
+    <figure class="shot shot--full">
+      <img src="media/hub-alerts.jpg" width="1860" height="1337" loading="lazy" alt="The Hub's History page, Alerts tab, for the last 24 hours: 17 check-ins, 7 of them an alarm, half of the alarms answered within 23 s and the slowest in 32 s; a table of the latest 14, from 19:21 to 20:59, with when each began, what happened (on the floor, or asked for help out loud), when the question and the alarm came, how it ended (got up, said they are fine, someone checked) and how fast it was answered.">
+      <figcaption>History, “Alerts”, on the evening of Demo Day, December 1, 2026: 17 check-ins in the last 24 hours, 7 of them alarms. Half of the alarms were answered within 23 s, the slowest in 32 s. Screen capture, cropped.</figcaption>
+    </figure>
+    <figure class="shot shot--full">
+      <img src="media/hub-devices.jpg" width="2400" height="1155" loading="lazy" alt="The Hub's Devices page: Radar, Radar node 1, Gateway 1, This computer, Light node 2 and Speaker node 1, each marked Working. Gateway 1's panel shows software 0.3.35, permanent, with the update finished at 22:46; the radar sends 12.5 updates each second.">
+      <figcaption>Devices, later that evening: every device working, and the gateway on 0.3.35 after its signed update over Bluetooth at 22:46. Screen capture; the list of boards, which shows serial numbers, is cropped off.</figcaption>
+    </figure>
+    <div class="deep">
+      <p class="body">11,438 lines of our own code on top of three.js.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>

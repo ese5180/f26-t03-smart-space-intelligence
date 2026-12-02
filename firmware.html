@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en" data-tone="night" data-hue="link">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph")</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firmware — FallSentry</title>
+<meta name="description" content="FallSentry firmware: a Zephyr gateway on the nRF7002 DK with signed over-the-air updates and Memfault device management, and three Bluetooth nodes for radar, light and voice.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="assets/site.css?v=342bb2a0df">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="small" href="#main" style="position:absolute;left:-9999px" onfocus="this.style.left='12px'" onblur="this.style.left='-9999px'">Skip to content</a>
+<nav class="nav" aria-label="Site"><div class="nav__inner"><a class="nav__brand" href="index.html">FallSentry</a><ul class="nav__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html" aria-current="page">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul></div></nav>
+<main id="main">
+<section class="page-hero section--night" data-tone="night" aria-labelledby="fw-title">
+  <canvas class="page-hero__field" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1 class="display" id="fw-title">Firmware you can trust to update.</h1>
+    <p class="lede">Zephyr on four Nordic boards. The gateway runs only images signed with our key, and reports its health to Memfault.</p>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="gw-title">
+  <div class="wrap">
+    <h2 class="headline" id="gw-title" data-index="Gateway">The gateway.</h2>
+    <p class="lede">An nRF7002 DK holds the three nodes over Bluetooth and talks to the Hub over Wi-Fi.</p>
+    <figure class="shot shot--flow">
+      <img src="media/ota-flow.png" width="1800" height="1273" loading="lazy" alt="Diagram of the gateway's signed firmware update over Bluetooth: build and sign, upload over Bluetooth LE, store in slot 1 and restart, MCUboot checks the signature (an invalid image is refused), swap the two slots, boot the new version as a trial, and confirm it if healthy, or revert automatically to the old version after a crash or hang. Side notes cover interrupted uploads, power loss during the swap, serial recovery and where the images live in flash.">
+      <figcaption>How a signed update reaches the gateway, with the times we measured on it from October 24 to November 1, 2026. Diagram from our project plan, November 2; open it to read it large.</figcaption>
+    </figure>
+    <div class="steps">
+      <div class="step">
+        <h3>Signed and checked</h3>
+        <p>MCUboot holds our ECDSA P-256 public key and checks the signature and SHA-256 hash of every image before it runs it. An image signed with any other key is refused.</p>
+      </div>
+      <div class="step">
+        <h3>Tried before it is kept</h3>
+        <p>A new image runs as a trial. It confirms itself only when its flash and network are ready and the Hub asks to keep it; if it crashes or hangs first, a 3-minute watchdog resets it and MCUboot goes back to the old one.</p>
+      </div>
+      <div class="step">
+        <h3>Never left without firmware</h3>
+        <p>If no valid image is left, MCUboot waits in serial recovery so a signed image can be written over USB. In our test, an interrupted upload resumed where it stopped.</p>
+      </div>
+    </div>
+    <div class="deep">
+      <table class="table">
+        <thead><tr><th scope="col">Update test</th><th scope="col">Result</th></tr></thead>
+        <tbody>
+          <tr><td>Image signed with a different key</td><td>Rejected; the old version kept running</td></tr>
+          <tr><td>Our image with 16 bytes corrupted</td><td>Rejected; the old version kept running</td></tr>
+          <tr><td>Upload cancelled part-way</td><td>The gateway kept running; the restarted upload resumed and finished</td></tr>
+          <tr><td>Image that never confirms itself</td><td>Ran once as a trial; the next reset restored the old version</td></tr>
+          <tr><td>Bluetooth application update from the Hub, 0.3.26 → 0.3.27</td><td>4:36 from start to confirmed. Wi-Fi stayed up during the 114 s image transfer; the gateway then restarted on the new firmware and reconnected</td></tr>
+        </tbody>
+      </table>
+      <p class="source">Tests from October 24 and November 27, 2026. In the October build the bootloader was 52,780 bytes; the update is written to an 8 MB external flash while the gateway keeps working.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="ways-title">
+  <div class="wrap">
+    <h2 class="headline" id="ways-title" data-index="Install paths">More than one way in.</h2>
+    <p class="lede">Over Bluetooth, over Wi-Fi, from a phone or over USB.</p>
+    <div class="solved">
+      <div class="solved__item"><h3>From the Hub, over Bluetooth</h3><p>The Hub checks the application image first, then sends it to the gateway selected by its address.</p></div>
+      <div class="solved__item"><h3>From Memfault, over Wi-Fi</h3><p>A release in Memfault is downloaded by the gateway, swapped in and confirmed. It is off by default: releases normally go in through the Hub.</p></div>
+      <div class="solved__item"><h3>From a phone or over USB</h3><p>nRF Device Manager on a phone over Bluetooth; full packages over USB; and serial recovery for a gateway with no valid image.</p></div>
+    </div>
+    <figure class="shot shot--phone">
+      <img src="media/fota-slots.png" width="921" height="685" loading="lazy" alt="nRF Device Manager on a phone showing the gateway's two image slots: slot 0 with version 0.1.1.1, flags Bootable, Confirmed, Active; slot 1 with the previous version 0.1.0.1, Bootable.">
+      <figcaption>The gateway seen from a phone after an early update: the new image runs and is confirmed, the previous one is kept in the second slot. nRF Device Manager, October 2026; screen capture.</figcaption>
+    </figure>
+    <div class="deep">
+      <p class="source">Gateway versions went from 0.3.0 to 0.3.35; both gateways run 0.3.35. The Hub installer (package 2123d876) carries 18 release images.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--mist" aria-labelledby="mf-title">
+  <div class="wrap">
+    <h2 class="headline" id="mf-title" data-index="Memfault">Every gateway reports in.</h2>
+    <p class="lede">An hourly heartbeat, a crash dump when it fails, and the reason for every restart.</p>
+    <figure class="shot shot--strip">
+      <img src="media/memfault-care-alert.png" width="1239" height="115" loading="lazy" alt="Memfault's issues list with three rows: Room Care Alert at process_input on s2i-gateway 0.3.14, three minutes ago; Stack Overflow at Unknown Location on 0.3.5; Assert at memfault_demo_cli_cmd_assert on 0.2.0.">
+      <figcaption>A test alert sent to a gateway on November 17, 2026, arriving in Memfault as a “Room Care Alert” on firmware 0.3.14. Screen capture.</figcaption>
+    </figure>
+    <div class="deep">
+      <table class="table">
+        <thead><tr><th scope="col">In Memfault</th><th scope="col">What it tells us</th></tr></thead>
+        <tbody>
+          <tr><td>Radar frames, frames with at least one radar track, most tracks at once</td><td>Whether the room is being watched, without sending any positions</td></tr>
+          <tr><td>Check-ins and staff alerts</td><td>Counts in each hourly heartbeat, and an alert record sent soon after each alert, queued for the next upload if the network is down</td></tr>
+          <tr><td>Wi-Fi sends, errors and reconnects</td><td>How healthy the link to the Hub is</td></tr>
+          <tr><td>Crash dumps</td><td>Only the registers and the failing thread’s stack are collected, decoded to functions and lines; full memory capture is turned off</td></tr>
+          <tr><td>Reboot reasons</td><td>Software reset, watchdog, reset button or crash, for each restart</td></tr>
+        </tbody>
+      </table>
+      <p class="source">One real heartbeat, November 10, 2026: in 59 minutes, 44,058 radar frames (12.5 a second), 37,685 of them with at least one radar track, and 6.56% CPU.</p>
+    </div>
+  </div>
+  <div class="gallery gallery--shots gallery--page" data-gallery role="region" aria-roledescription="carousel" aria-label="Screens from Memfault">
+    <ul class="gallery__track">
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/memfault-heartbeat.png" width="1064" height="1123" loading="lazy" alt="Memfault showing one gateway's heartbeat report: software version 0.3.28 and metrics such as cpu_usage_pct 6.89, wifi_connected_time_ms, bt_connected_time_ms and gateway_frames_rx 44071."></div>
+        <figcaption>One heartbeat from the first gateway in Memfault, sent at 19:54 on November 28 (the report gives times in UTC). On firmware 0.3.28: 44,071 radar frames in 59 minutes, 6.89% CPU, and Wi-Fi and Bluetooth connected for the whole report. Screen capture, cropped to the report.</figcaption>
+      </figure></li>
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/memfault-reboots.jpg" width="1402" height="627" loading="lazy" alt="Memfault's list of restarts for one gateway: each with the time, a reason such as Software Reset, Stack Overflow, Pin Reset or Hardware Watchdog, and the firmware version, from 0.3.5 to 0.3.10."></div>
+        <figcaption>Every restart of the first gateway, with its reason and firmware, as of November 10, 2026. Most came on November 2 while versions 0.3.5 to 0.3.10 were being tried. Screen capture, cropped.</figcaption>
+      </figure></li>
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/memfault-crash-decoded.jpg" width="1402" height="317" loading="lazy" alt="A crash dump in Memfault: the thread's stack decoded into function names with their source files and line numbers, and the fault registers."></div>
+        <figcaption>A test crash, made on purpose with Memfault's demo assert command on firmware 0.2.0, decoded into functions and source lines. Captured November 10, 2026; cropped.</figcaption>
+      </figure></li>
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/memfault-timeline.jpg" width="1402" height="540" loading="lazy" alt="One week of a gateway in Memfault's timeline: bars for when it was reporting, a dot for a restart, and lines for its metrics."></div>
+        <figcaption>One week of the first gateway in Memfault, November 4 to 10, 2026: when it reported, a restart and its 50 metrics. Screen capture, cropped.</figcaption>
+      </figure></li>
+      <li class="shot-card" aria-roledescription="slide"><figure>
+        <div class="shot-card__img"><img src="media/memfault-releases.jpg" width="1402" height="416" loading="lazy" alt="Memfault's OTA releases list: versions 0.3.9, 0.3.8 and 0.3.7 active, 0.3.6 aborted."></div>
+        <figcaption>Signed releases in Memfault on November 10, 2026: 0.3.7, 0.3.8 and 0.3.9 activated, 0.3.6 aborted. Screen capture, cropped.</figcaption>
+      </figure></li>
+    </ul>
+    <div class="gallery__controls">
+      <div class="gallery__dots" role="group" aria-label="Choose a screen"></div>
+      <div class="gallery__arrows"><button class="gallery__prev" type="button" aria-label="Previous screen"></button><button class="gallery__next" type="button" aria-label="Next screen"></button></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" aria-labelledby="nodes-title">
+  <div class="wrap">
+    <h2 class="headline" id="nodes-title" data-index="Nodes">Three nodes.</h2>
+    <p class="lede">Each one is a Seeed XIAO nRF52840 with its own Zephyr application and a watchdog, talking to the gateway over Bluetooth LE.</p>
+  </div>
+  <div class="gallery gallery--devices gallery--page" data-gallery role="region" aria-roledescription="carousel" aria-label="The nodes and the gateway">
+    <ul class="gallery__track">
+      <li class="device-card device-card--text card--radar" aria-roledescription="slide"><div class="device-card__text">
+        <h3>Radar node</h3>
+        <p>Reads the TI IWRL6432 radar over UART at 500,000 baud: its points and the tracks its chip follows. Sends about 12 frames a second to the gateway.</p>
+        <p class="parts">3,441 lines of firmware</p>
+      </div></li>
+      <li class="device-card device-card--text card--lamp" aria-roledescription="slide"><div class="device-card__text">
+        <h3>Light node</h3>
+        <p>Drives a 30-LED strip with eight effects it draws itself, from one 7- or 13-byte command. Every command is answered; in 11 measured commands, 106 to 204 ms from the Hub to the reply.</p>
+        <p class="parts">1,209 lines of firmware</p>
+      </div></li>
+      <li class="device-card device-card--text card--voice" aria-roledescription="slide"><div class="device-card__text">
+        <h3>Speaker node</h3>
+        <p>Streams its microphone up and the voice down over the same Bluetooth link, through the gateway. It waits for 300 ms of sound before speaking, to reduce gaps when a packet arrives late.</p>
+        <p class="parts">2,207 lines of firmware</p>
+      </div></li>
+      <li class="device-card device-card--text card--link" aria-roledescription="slide"><div class="device-card__text">
+        <h3>Gateway</h3>
+        <p>Holds all three links, forwards radar frames and commands, and reports to Memfault.</p>
+        <p class="parts">4,820 lines of firmware</p>
+      </div></li>
+    </ul>
+    <div class="gallery__controls">
+      <div class="gallery__dots" role="group" aria-label="Choose a board"></div>
+      <div class="gallery__arrows"><button class="gallery__prev" type="button" aria-label="Previous board"></button><button class="gallery__next" type="button" aria-label="Next board"></button></div>
+    </div>
+  </div>
+</section>
+
+</main>
+<footer class="footer"><div class="footer__inner">
+<ul class="footer__links"><li><a href="index.html">Overview</a></li><li><a href="demo.html">Demo</a></li><li><a href="design.html">Design</a></li><li><a href="hub.html">Hub</a></li><li><a href="firmware.html">Firmware</a></li><li><a href="engineering.html">Engineering</a></li><li><a href="retrospective.html">Retrospective</a></li><li><a href="market.html">Business</a></li><li><a href="milestones.html">Milestones</a></li><li><a href="source.html">Source</a></li><li><a href="credits.html">Credits</a></li></ul>
+<p>FallSentry by Team Velo: Jiaan Zhang, Fengyu Wu and Weiye Zhai. ESE 5180, University of Pennsylvania, Fall 2026. S2I is our internal code name; it still appears in code, device names and the wake word.</p>
+<p>Numbers on this site are counted from the project itself: source code at commit ecf2244, the Hub's own recordings and logs, and the installer's file list. <a href="engineering.html#how-we-counted">How we counted</a>.</p>
+</div></footer>
+<script src="assets/site.js?v=1741e5bfc3" defer></script>
+</body>
+</html>
