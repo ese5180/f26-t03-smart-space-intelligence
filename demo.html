@@ -2,7 +2,7 @@
 <html lang="en" data-tone="night" data-hue="warm">
 <head>
 <meta charset="utf-8">
-<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph");["pageswap","pagereveal"].forEach(function(t){addEventListener(t,function(e){var v=e.viewTransition;if(v)[v.ready,v.finished,v.updateCallbackDone].forEach(function(p){p.catch(function(){})})})})</script>
+<script>document.documentElement.classList.add("js");if(document.documentElement.dataset.tone)document.documentElement.classList.add("morph");["pageswap","pagereveal"].forEach(function(t){addEventListener(t,function(e){var v=e.viewTransition;if(v)[v.ready,v.finished,v.updateCallbackDone].forEach(function(p){p.catch(function(){})})})});addEventListener("unhandledrejection",function(e){var r=e.reason;if(r&&/^(InvalidStateError|AbortError)$/.test(r.name)&&/transition/i.test(r.message))e.preventDefault()})</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Demo — FallSentry</title>
 <meta name="description" content="FallSentry working: the demonstration film, the hardware in a real room, staged falls, Bluetooth updates and the fleet in Memfault.">
