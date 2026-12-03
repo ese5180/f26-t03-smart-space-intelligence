@@ -124,6 +124,15 @@
 
   /* ---------- the page colour and the bar follow the sections ---------- */
   const nav = $(".nav");
+  /* On a narrow screen the links scroll sideways: open with this page's link in the middle of the strip. */
+  const here = nav && nav.querySelector(".nav__links [aria-current]");
+  if (here) {
+    const strip = here.closest(".nav__links");
+    if (strip.scrollWidth > strip.clientWidth) {
+      const s = strip.getBoundingClientRect(), h = here.getBoundingClientRect();
+      strip.scrollLeft += h.left - s.left - (strip.clientWidth - h.width) / 2;
+    }
+  }
   if (root.dataset.tone) {
     $$("main > section:not([data-tone])").forEach((sec) => {
       sec.dataset.tone = sec.classList.contains("section--night") ? "night" : sec.classList.contains("section--mist") ? "mist" : "day";
